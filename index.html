@@ -209,6 +209,7 @@
                 <button class="media-tool-btn" id="voice-btn" type="button" aria-label="Record voice note" title="Voice Note">🎤</button>
                 <button class="media-tool-btn" id="doodle-open-btn" type="button" aria-label="Draw love doodle" title="Love Doodle">🎨</button>
                 <button class="media-tool-btn" id="gift-btn" type="button" aria-label="Send gift" title="Gift Bhejein">🎁</button>
+                <button class="media-tool-btn" id="codeword-card-btn" type="button" aria-label="Send Chocolate or Honey codeword card" title="Codeword Cards & Closeness FX">🍫</button>
                 <button class="media-tool-btn" id="tease-blur-btn" type="button" aria-label="Toggle scratch-to-reveal tease blur photo" title="Tease Blur (Scratch to See)">🫥</button>
                 <button class="media-tool-btn" id="view-once-btn" type="button" aria-label="Toggle view once photo or voice" title="View Once">🔥</button>
                 <button class="media-tool-btn" id="quick-replies-btn" type="button" aria-label="Toggle quick love replies" title="Quick Replies">⚡</button>
@@ -1183,11 +1184,31 @@
     </div>
 
     <div class="modal-backdrop" id="gift-modal">
-        <div class="modal-card">
-            <h4>Pyara Gift Bhejein 🎁</h4>
-            <input type="text" id="gift-note-input" placeholder="Chota sa pyar bhara note likhein..." aria-label="Gift note">
-            <div class="gift-grid" id="gift-grid"></div>
-            <button class="modal-btn cancel" id="close-gift-btn" type="button">Cancel</button>
+        <div class="modal-card care-sheet-card">
+            <div class="care-sheet-head">
+                <h4>Codeword Cards, Love FX & Gifts 🍫</h4>
+                <button class="ep-close-btn" id="close-gift-btn" type="button" aria-label="Close">✕</button>
+            </div>
+            <div class="care-section-box" style="border-top:none;padding-top:0;">
+                <div class="care-head-inline">
+                    <span class="care-section-title">🍫 Cute Codeword Cards (Honey & Chocolate)</span>
+                    <button type="button" id="codeword-veil-btn" class="game-mini-btn" aria-pressed="false">🫣 Silk Veil: Off</button>
+                </div>
+                <div class="codeword-preset-grid" id="codeword-preset-grid"></div>
+                <div class="game-inline-reply">
+                    <input type="text" id="codeword-note-input" class="game-inline-input" placeholder="Apna secret codeword message likhein (optional)..." maxlength="180" aria-label="Codeword card note">
+                    <button type="button" id="send-codeword-card-btn" class="game-mini-btn active">💖 Bhejein</button>
+                </div>
+            </div>
+            <div class="care-section-box">
+                <div class="care-section-title">💞 Long-Distance Closeness Animations</div>
+                <div class="closeness-fx-grid" id="closeness-fx-grid"></div>
+            </div>
+            <div class="care-section-box">
+                <div class="care-section-title">🎁 Pyare Gifts</div>
+                <input type="text" id="gift-note-input" placeholder="Chota sa pyar bhara note likhein..." aria-label="Gift note">
+                <div class="gift-grid" id="gift-grid"></div>
+            </div>
         </div>
     </div>
 
@@ -1226,7 +1247,7 @@
                 </div>
                 <p id="call-avatar-note" class="call-avatar-note" style="display:none;">📞 Encrypted Audio</p>
             </div>
-            <video id="remote-video" autoplay playsinline></video>
+            <video id="remote-video" autoplay playsinline muted></video>
             <video id="local-video" autoplay playsinline muted></video>
             <canvas id="ai-video-canvas"></canvas>
             <audio id="remote-audio" autoplay playsinline></audio>
@@ -1262,7 +1283,7 @@
             <button class="call-ctrl-btn" id="call-speaker-btn" type="button" aria-label="Toggle speaker" title="Speaker / Earpiece">🔊</button>
             <button class="call-ctrl-btn" id="call-ear-btn" type="button" aria-label="Ear screen off" title="Ear Screen Off">👂</button>
             <button class="call-ctrl-btn" id="call-dare-btn" type="button" aria-label="Roll live call dare" title="Live Dare / Dice">🎲</button>
-            <button class="call-ctrl-btn video-only-ctrl" id="call-low-net-btn" type="button" aria-label="Low signal mode" title="Low Signal Mode">📶</button>
+            <button class="call-ctrl-btn" id="call-low-net-btn" type="button" aria-label="Low signal voice saver" title="Low Signal Mode">📶</button>
             <button class="call-ctrl-btn" id="call-audio-only-btn" type="button" aria-label="Audio only mode" title="Audio Only Mode" style="display:none;">🎧</button>
             <button class="call-ctrl-btn video-only-ctrl" id="call-share-btn" type="button" aria-label="Share screen" title="Screen Share">🖥️</button>
             <button class="call-ctrl-btn video-only-ctrl" id="call-snap-btn" type="button" aria-label="Take snapshot" title="Snapshot">📸</button>

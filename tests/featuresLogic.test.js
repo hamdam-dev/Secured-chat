@@ -20,7 +20,12 @@ import {
   MORNING_PROMPTS,
   NIGHT_PROMPTS,
   calculatePeriodPhase,
-  buildRitualCardPayload
+  buildRitualCardPayload,
+  resolveNightMoodKey,
+  CLOSENESS_FX_MODES,
+  CODEWORD_CARD_PRESETS,
+  buildCodewordCardPayload,
+  resolveClosenessFxForPayload
 } from "../shared/featuresLogic.js";
 
 test("catalogs expose 4 secret vibes, 5 desires, 3 disguise skins, 4 themes, 4 ambience modes, 5 poses", () => {
@@ -34,6 +39,8 @@ test("catalogs expose 4 secret vibes, 5 desires, 3 disguise skins, 4 themes, 4 a
   assert.equal(PERIOD_CARE_PACKAGES.length, 4);
   assert.ok(MORNING_PROMPTS.length >= 5);
   assert.ok(NIGHT_PROMPTS.length >= 5);
+  assert.equal(CLOSENESS_FX_MODES.length, 4);
+  assert.ok(CODEWORD_CARD_PRESETS.length >= 5);
 });
 
 test("capsule time helpers compute unlock state and countdown formatting", () => {
@@ -63,6 +70,8 @@ test("canEditMessage only permits editing own non-media text within 15 minutes",
   assert.equal(canEditMessage(ritualMsg, "u1", now), false);
   const periodMsg = { sender: "u1", createdAtSec: myText.createdAtSec, decrypted: { text: "", periodCard: { title: "Care" } } };
   assert.equal(canEditMessage(periodMsg, "u1", now), false);
+  const cwMsg = { sender: "u1", createdAtSec: myText.createdAtSec, decrypted: { text: "", codewordCard: { key: "honey" } } };
+  assert.equal(canEditMessage(cwMsg, "u1", now), false);
 });
 
 test("touch sync proximity detects active close touches and ignores stale ones", () => {
@@ -133,3 +142,31 @@ test("buildRitualCardPayload formats morning and night ritual cards", () => {
   assert.equal(card.entryB, "");
   assert.equal(card.updatedAtMs, 12345);
 });
+
+test("resolveNightMoodKey prioritizes own Night Mood and falls back to partner Night Mood", () => {
+  assert.equal(resolveNightMoodKey("", ""), "");
+  assert.equal(resolveNightMoodKey("🔥 Wild Honey/Choc", "🧸 Cuddle & Sukoon"), "wild");
+  assert.equal(resolveNightMoodKey("", "👑 Spoil Me Tonight"), "spoil");
+  assert.equal(resolveNightMoodKey("😴 Tired (Need Care)", ""), "tired");
+  assert.equal(resolveNightMoodKey("unknown label", "😘 Flirty & Tease"), "flirty");
+});
+
+test("buildCodewordCardPayload and resolveClosenessFxForPayload produce valid cards and FX modes", () => {
+  const honey = buildCodewordCardPayload({ presetKey: "honey", note: "Miss you Jaan", veil: true });
+  assert.equal(honey.variant, "honey");
+  assert.equal(honey.emoji, "🍯");
+  assert.equal(honey.note, "Miss you Jaan");
+  assert.equal(honey.veil, true);
+  assert.equal(honey.fx, "heartbeat");
+
+  const fallback = buildCodewordCardPayload({ presetKey: "unknown", fxMode: "starbridge" });
+  assert.equal(fallback.variant, "chocolate");
+  assert.equal(fallback.fx, "starbridge");
+
+  assert.equal(resolveClosenessFxForPayload({ closenessFx: "hug" }), "hug");
+  assert.equal(resolveClosenessFxForPayload({ codewordCard: honey }), "heartbeat");
+  assert.equal(resolveClosenessFxForPayload({ carePing: { label: "Tight Hug" } }), "hug");
+  assert.equal(resolveClosenessFxForPayload({ carePing: { label: "Pyari Si Pappi" } }), "kiss");
+  assert.equal(resolveClosenessFxForPayload({ text: "hello" }), "");
+});
+

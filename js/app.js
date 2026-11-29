@@ -16,12 +16,14 @@ import { createGamesManager } from "./games.js";
 import { createDoodleManager } from "./doodle.js";
 import { createVaultAndTogetherManager } from "./vaultAndTogether.js";
 import { createFeaturesStudio } from "./featuresStudio.js";
+import { playClosenessAnimation } from "./closenessFx.js";
 import {
   NIGHT_DESIRES,
   LUXURY_THEMES,
   PERIOD_SYMPTOMS,
   PERIOD_CARE_PACKAGES,
-  calculatePeriodPhase
+  calculatePeriodPhase,
+  resolveNightMoodKey
 } from "../shared/featuresLogic.js";
 
 const THEME_KEY = "sc_dark_mode_v1";
@@ -190,6 +192,19 @@ function renderMoodStatusLine() {
   } else {
     moodStatusLine.style.display = "none";
   }
+  applyNightMoodGlow();
+}
+
+function applyNightMoodGlow() {
+  const activeKey = resolveNightMoodKey(myDesireText, partnerDesireText);
+  [...document.body.classList].forEach(c => {
+    if (c.startsWith("night-mood-")) document.body.classList.remove(c);
+  });
+  if (activeKey) document.body.classList.add(`night-mood-${activeKey}`);
+  const inputArea = document.getElementById("input-area");
+  if (inputArea) {
+    inputArea.dataset.nightMood = activeKey || "";
+  }
 }
 
 function applyMoodTheme(themeKey) {
@@ -240,7 +255,22 @@ createCareManager({
   getAuth: () => auth,
   onOpenPeriod: () => openPeriodModal()
 });
-const games = createGamesManager({ getAuth: () => auth, chat });
+const games = createGamesManager({
+  getAuth: () => auth,
+  chat,
+  onCustomDeckChanged: async () => {
+    const user = auth?.currentUser;
+    if (!user || !db) return;
+    try {
+      const cipher = await games.exportCustomDecksCipher();
+      await setDoc(
+        doc(db, "status", user.uid),
+        { customDeckSync: { cipher, by: user.uid, at: Date.now() } },
+        { merge: true }
+      );
+    } catch {}
+  }
+});
 chat.setGameRenderer(games.renderGameBubble);
 chat.setGameUpdateHandler(games.handleLiveMessageUpdate);
 chat.setWalletGiftHandler(games.claimWalletGift);
@@ -949,13 +979,18 @@ document.getElementById("reset-mood-theme-btn").addEventListener("click", () => 
   document.getElementById("mood-modal").style.display = "none";
   myMoodKey = "";
   myMoodText = "";
+  myDesireText = "";
   document.getElementById("mood-btn").innerText = "😌";
-  try { localStorage.removeItem(MY_MOOD_KEY); } catch {}
+  try {
+    localStorage.removeItem(MY_MOOD_KEY);
+    localStorage.removeItem(MY_DESIRE_KEY);
+  } catch {}
+  desireRow?.querySelectorAll("button").forEach(btn => btn.classList.remove("active"));
   applyMoodTheme("");
   applyLuxuryTheme("default");
   renderMoodStatusLine();
   if (auth.currentUser && db) {
-    setDoc(doc(db, "status", auth.currentUser.uid), { mood: "", moodKey: "" }, { merge: true }).catch(() => {});
+    setDoc(doc(db, "status", auth.currentUser.uid), { mood: "", moodKey: "", desire: "" }, { merge: true }).catch(() => {});
   }
 });
 document.getElementById("mood-btn").addEventListener("click", () => {
@@ -968,6 +1003,7 @@ document.getElementById("close-mood-btn").addEventListener("click", () => {
 // Love Pulse
 document.getElementById("love-pulse-btn").addEventListener("click", () => {
   spawnFloatingHearts("💓");
+  playClosenessAnimation("heartbeat");
   playEmotionSound("love");
   window.AndroidCallBridge?.vibratePattern?.("pulse");
   if (auth.currentUser && db) {
@@ -1035,6 +1071,9 @@ if (app) {
           if (gameSyncArr.length) {
             chat.applyRemoteGameSyncs(gameSyncArr, d.id, isFirstStatusLoad || d.id === user.uid);
           }
+          if (data.customDeckSync) {
+            games.applyRemoteCustomDecks?.(data.customDeckSync);
+          }
           if (d.id === user.uid) continue;
 
           if (data.fcmToken || data.webPushSub) {
@@ -1065,6 +1104,7 @@ if (app) {
             if (!isFirstStatusLoad) {
               if (notes.isChatVisible() && document.visibilityState === "visible") {
                 spawnFloatingHearts("💖");
+                playClosenessAnimation("heartbeat");
                 playEmotionSound("love");
               } else {
                 notifications.showBrowserAlert("ping");

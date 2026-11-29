@@ -16,7 +16,11 @@ import {
   isLiveGameFinished,
   describeLiveGameTurn,
   extractActiveLiveGameIds,
-  pickActiveResumeGame
+  pickActiveResumeGame,
+  resolvePreferredLiveBinding,
+  findOpenPartnerScoreDuel,
+  pickMediaUploadBudget,
+  mergeCustomDeckSync
 } from "../shared/chatLogic.js";
 import { getQuickReactions } from "../shared/emojiCatalog.js";
 
@@ -176,6 +180,76 @@ test("extractActiveLiveGameIds and pickActiveResumeGame preserve active matches 
   assert.equal(pref.id, "m_ludo");
   assert.equal(describeLiveGameTurn(pref.decrypted.gameData, "u1").isMyTurn, false);
   assert.equal(describeLiveGameTurn(pref.decrypted.gameData, "u2").isMyTurn, true);
+});
+
+test("resolvePreferredLiveBinding upgrades stale finished binding to newer active live match", () => {
+  const msgs = [
+    { id: "ttt_old_done", createdAtSec: 10, decrypted: { gameData: { kind: "ttt", winnerSymbol: "❤️" } } },
+    { id: "ttt_new_live", createdAtSec: 20, decrypted: { gameData: { kind: "ttt", playerA: "u1", turnSide: "B", winnerSymbol: "" } } }
+  ];
+  // Bound to old finished match -> upgrades to newer open match
+  assert.equal(resolvePreferredLiveBinding(msgs, "ttt", "ttt_old_done")?.id, "ttt_new_live");
+  // Bound to open match -> preserves current open binding even if another exists
+  const msgs2 = [
+    ...msgs,
+    { id: "ttt_newer_live", createdAtSec: 30, decrypted: { gameData: { kind: "ttt", playerA: "u2", turnSide: "A", winnerSymbol: "" } } }
+  ];
+  assert.equal(resolvePreferredLiveBinding(msgs2, "ttt", "ttt_new_live")?.id, "ttt_new_live");
+  // When only finished matches remain, keep viewing current finished binding
+  const doneMsgs = [{ id: "ttt_done", createdAtSec: 10, decrypted: { gameData: { kind: "ttt", winnerSymbol: "😘" } } }];
+  assert.equal(resolvePreferredLiveBinding(doneMsgs, "ttt", "ttt_done")?.id, "ttt_done");
+});
+
+test("findOpenPartnerScoreDuel finds latest open challenge sent by partner", () => {
+  const msgs = [
+    { id: "d1", createdAtSec: 10, decrypted: { gameData: { kind: "score_duel", gameKey: "catcher", playerA: "u1", winner: "A" } } },
+    { id: "d2", createdAtSec: 20, decrypted: { gameData: { kind: "score_duel", gameKey: "catcher", playerA: "u2", winner: "A" } } },
+    { id: "d3", createdAtSec: 30, decrypted: { gameData: { kind: "score_duel", gameKey: "catcher", playerA: "u2", winner: "" } } }
+  ];
+  assert.equal(findOpenPartnerScoreDuel(msgs, "catcher", "u1")?.id, "d3");
+  assert.equal(findOpenPartnerScoreDuel(msgs, "catcher", "u2"), null);
+});
+
+test("pickMediaUploadBudget enforces safe encrypted Firestore payload bounds", () => {
+  assert.equal(pickMediaUploadBudget(0).ok, false);
+  assert.equal(pickMediaUploadBudget(0).reason, "empty");
+  assert.equal(pickMediaUploadBudget(250000).ok, true);
+  assert.equal(pickMediaUploadBudget(700000).ok, false);
+  assert.equal(pickMediaUploadBudget(700000).reason, "oversize");
+});
+
+test("mergeCustomDeckSync deduplicates string and object arrays while preserving local custom items", () => {
+  const local = {
+    saza: ["15 Kisses", "Chai Treat"],
+    dice: { actions: ["Kiss", "Hug"], targets: ["Neck"] }
+  };
+  const remote = {
+    saza: ["15 kisses", "Chocolate Night"],
+    coupons: ["Free Hug"],
+    dice: { targets: ["Cheek"], times: ["30s"] }
+  };
+  const merged = mergeCustomDeckSync(local, remote);
+  assert.deepEqual(merged.saza, ["15 Kisses", "Chai Treat", "Chocolate Night"]);
+  assert.deepEqual(merged.coupons, ["Free Hug"]);
+  assert.deepEqual(merged.dice, { actions: ["Kiss", "Hug"], targets: ["Cheek"], times: ["30s"] });
+});
+
+test("codewordCard and closenessFx integrate with bubble previews, signatures, and alert kinds", () => {
+  const decA = {
+    codewordCard: { key: "chocolate", emoji: "🍫", title: "Sweet Chocolate Card", veil: false, note: "Sweet note" },
+    closenessFx: "kiss"
+  };
+  const decB = {
+    codewordCard: { key: "chocolate", emoji: "🍫", title: "Sweet Chocolate Card", veil: true, note: "Sweet note" },
+    closenessFx: "kiss"
+  };
+  assert.equal(getBubblePreviewText(decA), "🍫 Sweet Chocolate Card");
+  assert.equal(getIncomingAlertKind(decA), "ping");
+  assert.equal(getIncomingAlertKind({ codewordCard: decA.codewordCard }), "letter");
+  assert.notEqual(
+    buildMessageSignature({ decrypted: decA }),
+    buildMessageSignature({ decrypted: decB })
+  );
 });
 
 

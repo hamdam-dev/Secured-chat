@@ -7,7 +7,12 @@ import {
   evaluateNetworkQuality,
   isOfferActiveAndFresh,
   shouldProcessIceRestartOffer,
-  resolveCallLogOnEnd
+  resolveCallLogOnEnd,
+  tuneOpusVoiceSdp,
+  shouldEnableLowDataVoice,
+  shouldProcessRestartRequest,
+  getAdaptiveVideoSettings,
+  shouldAutoRestoreVideo
 } from "../shared/rtcLogic.js";
 
 test("normalizeIceServers returns default STUN servers when no TURN url is provided", () => {
@@ -43,17 +48,37 @@ test("normalizeIceServers appends TURN credentials when configured", () => {
   });
 });
 
-test("filterNewIceCandidates ignores mismatched callId and slices only unseen candidates", () => {
+test("filterNewIceCandidates ignores mismatched callId, isolates ICE generations, and slices unseen candidates", () => {
   const payload = { callId: "c1", candidates: [{ c: 1 }, { c: 2 }, { c: 3 }] };
-  assert.deepEqual(filterNewIceCandidates(payload, "c2", 0), { candidates: [], nextCount: 0 });
+  assert.deepEqual(filterNewIceCandidates(payload, "c2", 0), {
+    candidates: [],
+    nextCount: 0,
+    nextGen: 0,
+    resetCursor: false
+  });
   assert.deepEqual(filterNewIceCandidates(payload, "c1", 1), {
     candidates: [{ c: 2 }, { c: 3 }],
-    nextCount: 3
+    nextCount: 3,
+    nextGen: 0,
+    resetCursor: false
   });
   assert.deepEqual(filterNewIceCandidates(payload, "c1", 3), {
     candidates: [],
-    nextCount: 3
+    nextCount: 3,
+    nextGen: 0,
+    resetCursor: false
   });
+
+  // Stale generation (< expectedIceGen=2) is ignored
+  assert.deepEqual(
+    filterNewIceCandidates({ callId: "c1", iceGen: 1, candidates: [{ c: 9 }] }, "c1", 0, 2),
+    { candidates: [], nextCount: 0, nextGen: 2, resetCursor: false }
+  );
+  // Newer generation (> expectedIceGen=1) resets cursor and delivers all new candidates
+  assert.deepEqual(
+    filterNewIceCandidates({ callId: "c1", iceGen: 2, candidates: [{ c: 10 }, { c: 11 }] }, "c1", 3, 1),
+    { candidates: [{ c: 10 }, { c: 11 }], nextCount: 2, nextGen: 2, resetCursor: true }
+  );
 });
 
 test("evaluateNetworkQuality triggers ICE restart on disconnect and downgrades after sustained drops", () => {
@@ -167,4 +192,110 @@ test("resolveCallLogOnEnd formats logs cleanly and prevents duplicate call logs 
     resolveCallLogOnEnd({ notifyPartner: true, currentCallId: "c3", wasConnected: true, wasVideo: false, durationStr: "04:12", loggedCallIds: logged }),
     { isCallLog: true, missed: false, callId: "c3", text: "📞 Call Ended (04:12)" }
   );
+});
+
+test("tuneOpusVoiceSdp configures mono Opus FEC+DTX+bitrate and video bandwidth cap preserving CRLF", () => {
+  const sampleSdp = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:111 opus/48000/2",
+    "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1",
+    "m=video 9 UDP/TLS/RTP/SAVPF 96",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:96 VP8/90000"
+  ].join("\r\n");
+
+  const tuned = tuneOpusVoiceSdp(sampleSdp, { lowBandwidth: true, videoMaxKbps: 160 });
+  assert.ok(tuned.includes("\r\n"));
+  assert.ok(tuned.includes("usedtx=1"));
+  assert.ok(tuned.includes("useinbandfec=1"));
+  assert.ok(tuned.includes("stereo=0"));
+  assert.ok(tuned.includes("sprop-stereo=0"));
+  assert.ok(tuned.includes("maxaveragebitrate=16000"));
+  assert.ok(tuned.includes("maxplaybackrate=16000"));
+  assert.ok(tuned.includes("b=AS:160"));
+});
+
+test("shouldEnableLowDataVoice triggers on high RTT, packet loss, or jitter", () => {
+  assert.equal(shouldEnableLowDataVoice({ rttMs: 90, lossPct: 0.5, jitterMs: 12 }), false);
+  assert.equal(shouldEnableLowDataVoice({ rttMs: 320, lossPct: 0, jitterMs: 10 }), true);
+  assert.equal(shouldEnableLowDataVoice({ rttMs: 110, lossPct: 4.2, jitterMs: 15 }), true);
+  assert.equal(shouldEnableLowDataVoice({ rttMs: 100, lossPct: 1, jitterMs: 52 }), true);
+});
+
+test("shouldProcessRestartRequest allows only caller with matching callId and fresher timestamp", () => {
+  assert.equal(
+    shouldProcessRestartRequest({
+      restartReq: { callId: "c1", ts: 200 },
+      currentCallId: "c1",
+      isCaller: true,
+      lastProcessedRestartReqTs: 100
+    }),
+    true
+  );
+  assert.equal(
+    shouldProcessRestartRequest({
+      restartReq: { callId: "c1", ts: 200 },
+      currentCallId: "c1",
+      isCaller: false,
+      lastProcessedRestartReqTs: 100
+    }),
+    false
+  );
+  assert.equal(
+    shouldProcessRestartRequest({
+      restartReq: { callId: "c1", ts: 100 },
+      currentCallId: "c1",
+      isCaller: true,
+      lastProcessedRestartReqTs: 100
+    }),
+    false
+  );
+});
+
+test("getAdaptiveVideoSettings and shouldAutoRestoreVideo manage video adaptation safely", () => {
+  const low = getAdaptiveVideoSettings(true);
+  assert.equal(low.width, 320);
+  assert.equal(low.frameRate, 15);
+  assert.equal(low.sdpMaxKbps, 160);
+
+  const high = getAdaptiveVideoSettings(false);
+  assert.equal(high.width, 480);
+  assert.equal(high.frameRate, 24);
+  assert.equal(high.sdpMaxKbps, 600);
+
+  // Manual audio-only should never auto-restore
+  assert.deepEqual(
+    shouldAutoRestoreVideo({
+      rttMs: 80,
+      connectionState: "connected",
+      isVideoCall: true,
+      isAudioFallback: true,
+      autoDowngradedToAudio: false,
+      goodStreakCount: 1
+    }),
+    { shouldRestore: false, nextGoodStreak: 0 }
+  );
+
+  // Auto-downgraded needs 2 consecutive good ticks to restore
+  const firstGood = shouldAutoRestoreVideo({
+    rttMs: 120,
+    connectionState: "connected",
+    isVideoCall: true,
+    isAudioFallback: true,
+    autoDowngradedToAudio: true,
+    goodStreakCount: 0
+  });
+  assert.deepEqual(firstGood, { shouldRestore: false, nextGoodStreak: 1 });
+
+  const secondGood = shouldAutoRestoreVideo({
+    rttMs: 140,
+    connectionState: "completed",
+    isVideoCall: true,
+    isAudioFallback: true,
+    autoDowngradedToAudio: true,
+    goodStreakCount: firstGood.nextGoodStreak
+  });
+  assert.deepEqual(secondGood, { shouldRestore: true, nextGoodStreak: 2 });
 });

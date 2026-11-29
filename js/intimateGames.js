@@ -82,7 +82,7 @@ function parseLines(raw = "", fallback = []) {
   return lines.length ? lines : [...fallback];
 }
 
-export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
+export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCustomDeckChanged }) {
   const rootEl = document.getElementById("intimate-games-root");
   const walletModal = document.getElementById("wallet-modal");
   const walletListEl = document.getElementById("wallet-list");
@@ -184,6 +184,10 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
   let sazaSpinResult = "";
   let cravingPicked = "";
 
+  let fantasyChatDrafts = new Map();
+  let scratchAbort = null;
+  let teasePromptIdx = 0;
+
   function loadIntimateProgress() {
     const p = readJson(INTIMATE_PROGRESS_KEY, null);
     if (!p || typeof p !== "object") return;
@@ -198,6 +202,45 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     if (typeof p.stripScoreB === "number") stripScoreB = p.stripScoreB;
     if (typeof p.stripLastText === "string") stripLastText = p.stripLastText;
     if (typeof p.showPickerGrid === "boolean") showPickerGrid = p.showPickerGrid;
+    if (p.lastDiceRes && typeof p.lastDiceRes === "object") lastDiceRes = p.lastDiceRes;
+    if (typeof p.wheelResult === "string") wheelResult = p.wheelResult;
+    if (typeof p.bottleResult === "string") bottleResult = p.bottleResult;
+    if (typeof p.dartResult === "string") dartResult = p.dartResult;
+    if (typeof p.teaserTarget === "string") teaserTarget = p.teaserTarget;
+    if (typeof p.teaserSecSetting === "number") teaserSecSetting = p.teaserSecSetting;
+    if (typeof p.teaserLeft === "number") teaserLeft = p.teaserLeft;
+    if (p.fantasyVotesA && typeof p.fantasyVotesA === "object") fantasyVotesA = p.fantasyVotesA;
+    if (typeof p.fantasyIdx === "number") fantasyIdx = p.fantasyIdx;
+    if (typeof p.rapidIdx === "number") rapidIdx = p.rapidIdx;
+    if (Array.isArray(p.rapidAnswers)) rapidAnswers = p.rapidAnswers;
+    if (p.roleplaySel && typeof p.roleplaySel === "object") roleplaySel = p.roleplaySel;
+    if (p.planSel && typeof p.planSel === "object") planSel = p.planSel;
+    if (p.sensorySel && typeof p.sensorySel === "object") sensorySel = p.sensorySel;
+    if (typeof p.whisperPrompt === "string") whisperPrompt = p.whisperPrompt;
+    if (typeof p.bossSelected === "string") bossSelected = p.bossSelected;
+    if (typeof p.escalatorPhaseIdx === "number") escalatorPhaseIdx = p.escalatorPhaseIdx;
+    if (typeof p.escalatorSecLeft === "number") escalatorSecLeft = p.escalatorSecLeft;
+    if (typeof p.afterHoursIdx === "number") afterHoursIdx = p.afterHoursIdx;
+    if (p.afterHoursMode === "truth" || p.afterHoursMode === "dare") afterHoursMode = p.afterHoursMode;
+    if (typeof p.auctionPrizeIdx === "number") auctionPrizeIdx = p.auctionPrizeIdx;
+    if (typeof p.auctionBid === "string") auctionBid = p.auctionBid;
+    if (typeof p.riskMult === "number") riskMult = p.riskMult;
+    if (typeof p.riskDareText === "string") riskDareText = p.riskDareText;
+    if (typeof p.freezeZoneIdx === "number") freezeZoneIdx = p.freezeZoneIdx;
+    if (typeof p.freezeSecLeft === "number") freezeSecLeft = p.freezeSecLeft;
+    if (typeof p.iceFireIdx === "number") iceFireIdx = p.iceFireIdx;
+    if (Array.isArray(p.blindCards)) blindCards = p.blindCards;
+    if (typeof p.blindPickedIdx === "number") blindPickedIdx = p.blindPickedIdx;
+    if (typeof p.confessIdx === "number") confessIdx = p.confessIdx;
+    if (typeof p.confessTaxIdx === "number") confessTaxIdx = p.confessTaxIdx;
+    if (typeof p.cravingPicked === "string") cravingPicked = p.cravingPicked;
+    if (typeof p.blurWord === "string") blurWord = p.blurWord;
+    if (typeof p.blurHint === "string") blurHint = p.blurHint;
+    if (typeof p.blurMessage === "string") blurMessage = p.blurMessage;
+    if (typeof p.lockSecret === "string") lockSecret = p.lockSecret;
+    if (typeof p.lockHint === "string") lockHint = p.lockHint;
+    if (typeof p.lockPass === "string") lockPass = p.lockPass;
+    if (typeof p.teasePromptIdx === "number") teasePromptIdx = p.teasePromptIdx;
   }
 
   function saveIntimateProgress() {
@@ -210,7 +253,46 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       stripScoreA,
       stripScoreB,
       stripLastText,
-      showPickerGrid
+      showPickerGrid,
+      lastDiceRes,
+      wheelResult,
+      bottleResult,
+      dartResult,
+      teaserTarget,
+      teaserSecSetting,
+      teaserLeft,
+      fantasyVotesA,
+      fantasyIdx,
+      rapidIdx,
+      rapidAnswers,
+      roleplaySel,
+      planSel,
+      sensorySel,
+      whisperPrompt,
+      bossSelected,
+      escalatorPhaseIdx,
+      escalatorSecLeft,
+      afterHoursIdx,
+      afterHoursMode,
+      auctionPrizeIdx,
+      auctionBid,
+      riskMult,
+      riskDareText,
+      freezeZoneIdx,
+      freezeSecLeft,
+      iceFireIdx,
+      blindCards,
+      blindPickedIdx,
+      confessIdx,
+      confessTaxIdx,
+      cravingPicked,
+      blurWord,
+      blurHint,
+      blurMessage,
+      lockSecret,
+      lockHint,
+      lockPass,
+      teasePromptIdx
     });
   }
   loadIntimateProgress();
@@ -226,6 +308,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
   function saveCfg(key, value) {
     customCfg = { ...customCfg, [key]: value };
     writeJson(INTIMATE_CUSTOM_KEY, customCfg);
+    onCustomDeckChanged?.();
   }
 
   function readUniversalSaza() {
@@ -237,6 +320,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     const store = readJson(UNIVERSAL_CUSTOM_KEY, {});
     const clean = getEffectivePool(arr, DEFAULT_SAZA_WHEEL);
     writeJson(UNIVERSAL_CUSTOM_KEY, { ...store, saza: clean });
+    onCustomDeckChanged?.();
     return clean;
   }
 
@@ -319,6 +403,10 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
   }
 
   function stopLoops() {
+    if (scratchAbort) {
+      scratchAbort.abort();
+      scratchAbort = null;
+    }
     clearInterval(teaserTimerInt);
     teaserTimerInt = null;
     teaserRunning = false;
@@ -336,6 +424,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       bottleRaf = null;
     }
     bottleAnimating = false;
+    saveIntimateProgress();
   }
 
   // =====================================
@@ -473,7 +562,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
   // =====================================
   // CANVAS MINI-ENGINES (SCRATCH, BOTTLE, DART)
   // =====================================
-  function setupScratchCanvas(canvas, onRevealed) {
+  function setupScratchCanvas(canvas, onRevealed, { label = "✨ Yahan Scratch / Rub Karein ✨", threshold = 18, externalSignal = null } = {}) {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
@@ -485,12 +574,19 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "rgba(255,255,255,0.92)";
-    ctx.font = "bold 15px sans-serif";
+    ctx.font = w < 260 ? "bold 12px sans-serif" : "bold 15px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("✨ Yahan Scratch / Rub Karein ✨", w / 2, h / 2 + 5);
+    ctx.fillText(label, w / 2, h / 2 + 5);
 
     let rubbing = false;
     let strokeCount = 0;
+    let localRevealed = false;
+    let signal = externalSignal;
+    if (!signal) {
+      if (scratchAbort) scratchAbort.abort();
+      scratchAbort = new AbortController();
+      signal = scratchAbort.signal;
+    }
 
     const getPos = ev => {
       const rect = canvas.getBoundingClientRect();
@@ -503,29 +599,34 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     };
 
     const rubAt = ev => {
+      if (localRevealed) return;
       const { x, y } = getPos(ev);
       ctx.globalCompositeOperation = "destination-out";
       ctx.beginPath();
-      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.arc(x, y, w < 260 ? 18 : 22, 0, Math.PI * 2);
       ctx.fill();
       strokeCount++;
-      if (!scratchRevealed && strokeCount >= 18) {
-        scratchRevealed = true;
+      if (strokeCount >= threshold) {
+        localRevealed = true;
         ctx.clearRect(0, 0, w, h);
         onRevealed?.();
       }
     };
 
     canvas.onpointerdown = ev => {
+      ev.stopPropagation();
       rubbing = true;
       rubAt(ev);
     };
     canvas.onpointermove = ev => {
-      if (rubbing) rubAt(ev);
+      if (rubbing) {
+        ev.stopPropagation();
+        rubAt(ev);
+      }
     };
-    window.addEventListener("pointerup", () => { rubbing = false; }, { passive: true });
-    canvas.ontouchstart = ev => { rubbing = true; rubAt(ev); };
-    canvas.ontouchmove = ev => { if (rubbing) rubAt(ev); };
+    window.addEventListener("pointerup", () => { rubbing = false; }, { passive: true, signal });
+    canvas.ontouchstart = ev => { ev.stopPropagation(); rubbing = true; rubAt(ev); };
+    canvas.ontouchmove = ev => { if (rubbing) { ev.stopPropagation(); rubAt(ev); } };
     canvas.ontouchend = () => { rubbing = false; };
   }
 
@@ -729,6 +830,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       rollBtn.innerText = "🎲 Roll Dice";
       rollBtn.onclick = () => {
         lastDiceRes = rollNaughtyDice(diceCfg);
+        saveIntimateProgress();
         playEmotionSound("love");
         resBox.innerText = lastDiceRes.summary;
       };
@@ -796,6 +898,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       spBtn.onclick = () => {
         const pool = wedges[wheelTier] || DEFAULT_ROULETTE_WEDGES.soft;
         wheelResult = pool[Math.floor(Math.random() * pool.length)];
+        saveIntimateProgress();
         playEmotionSound("love");
         renderStage(stageEl);
       };
@@ -1074,6 +1177,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
 
       if (!scratchRevealed) {
         setupScratchCanvas(canvas, () => {
+          scratchRevealed = true;
           playEmotionSound("gift");
           status.innerText = `🎉 Khul gaya: ${scratchReward}`;
         });
@@ -1201,6 +1305,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
           b.onclick = () => {
             fantasyVotesA[fantasyIdx] = v;
             fantasyIdx++;
+            saveIntimateProgress();
             playEmotionSound("love");
             renderStage(stageEl);
           };
@@ -1209,12 +1314,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       } else {
         const resetB = document.createElement("button");
         resetB.type = "button"; resetB.className = "modal-btn"; resetB.innerText = "🔄 Phir Se";
-        resetB.onclick = () => { fantasyVotesA = {}; fantasyIdx = 0; renderStage(stageEl); };
+        resetB.onclick = () => { fantasyVotesA = {}; fantasyIdx = 0; saveIntimateProgress(); renderStage(stageEl); };
         const sendB = document.createElement("button");
         sendB.type = "button"; sendB.className = "modal-btn primary"; sendB.innerText = "💬 Love Se Match Karein";
         sendB.onclick = () => {
           const votes = { ...fantasyVotesA };
-          fantasyVotesA = {}; fantasyIdx = 0;
+          fantasyVotesA = {}; fantasyIdx = 0; saveIntimateProgress();
           sendToChat({
             kind: "intimate_fantasy",
             title: "🔥 Secret Fantasy Match",
@@ -1413,10 +1518,18 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         });
         return;
       }
+      const curReq = pool[teasePromptIdx % pool.length];
       const info = document.createElement("div");
       info.className = "flirty-wheel-result";
-      info.innerText = `📸 ${pool[0]}`;
+      info.innerText = `📸 ${curReq}`;
       const row = document.createElement("div"); row.className = "game-btn-row";
+      const nextB = document.createElement("button");
+      nextB.type = "button"; nextB.className = "modal-btn"; nextB.innerText = "🎲 Naya Prompt";
+      nextB.onclick = () => {
+        teasePromptIdx = (teasePromptIdx + 1) % pool.length;
+        saveIntimateProgress();
+        renderStage(stageEl);
+      };
       const camB = document.createElement("button");
       camB.type = "button"; camB.className = "modal-btn primary"; camB.innerText = "📸 1x View-Once Camera";
       camB.onclick = () => {
@@ -1432,10 +1545,10 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       reqB.onclick = () => sendToChat({
         kind: "intimate_dare",
         title: "📸 View-Once Tease Request",
-        prompt: pool[Math.floor(Math.random() * pool.length)],
+        prompt: curReq,
         replyText: ""
       });
-      row.append(camB, reqB);
+      row.append(nextB, camB, reqB);
       stageEl.append(info, row);
       return;
     }
@@ -1640,6 +1753,9 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
 
     // 17. RAPID FIRE 10 (5s TIMER)
     if (activeGameId === "rapidfire") {
+      clearInterval(rapidTimerInt);
+      rapidTimerInt = null;
+      rapidRunning = false;
       const deck = cfg("rapidFire", DEFAULT_RAPID_FIRE);
       if (showCustomize) {
         const panel = document.createElement("div"); panel.className = "intimate-custom-panel";
@@ -1650,7 +1766,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         addB.onclick = () => {
           if (!qI.value.trim()) return;
           saveCfg("rapidFire", [{ q: qI.value.trim(), a: aI.value.trim() || "Yes 🔥", b: bI.value.trim() || "No 🙈" }, ...deck].slice(0, 12));
-          showCustomize = false; rapidIdx = 0; rapidAnswers = []; renderStage(stageEl);
+          showCustomize = false; rapidIdx = 0; rapidAnswers = []; rapidSec = 5; saveIntimateProgress(); renderStage(stageEl);
         };
         panel.append(qI, aI, bI, addB);
         stageEl.appendChild(panel);
@@ -1675,26 +1791,54 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
           b.type = "button"; b.className = "modal-btn primary"; b.innerText = choice;
           b.onclick = () => {
             clearInterval(rapidTimerInt);
+            rapidTimerInt = null;
+            rapidRunning = false;
             rapidAnswers.push(`${curQ.q} → ${choice}`);
             rapidIdx++;
             rapidSec = 5;
+            saveIntimateProgress();
             playEmotionSound("chime");
             renderStage(stageEl);
           };
           optRow.appendChild(b);
         });
         stageEl.appendChild(optRow);
+
+        rapidRunning = true;
+        rapidTimerInt = setInterval(() => {
+          const gm = document.getElementById("games-modal");
+          if (activeGameId !== "rapidfire" || (gm && gm.style.display !== "flex")) {
+            clearInterval(rapidTimerInt);
+            rapidTimerInt = null;
+            rapidRunning = false;
+            return;
+          }
+          rapidSec--;
+          if (rapidSec <= 0) {
+            clearInterval(rapidTimerInt);
+            rapidTimerInt = null;
+            rapidRunning = false;
+            rapidAnswers.push(`${curQ.q} → ⏱️ Time Out`);
+            rapidIdx++;
+            rapidSec = 5;
+            saveIntimateProgress();
+            playEmotionSound("chime");
+            renderStage(stageEl);
+          } else {
+            timerLbl.innerText = `Q${rapidIdx + 1}/${deck.length} • ⏱️ ${rapidSec}s`;
+          }
+        }, 1000);
       } else {
         const sum = document.createElement("div");
         sum.className = "game-card-sub";
-        sum.innerText = rapidAnswers.slice(0, 5).join("\n");
+        sum.innerText = rapidAnswers.join("\n");
         const row = document.createElement("div"); row.className = "game-btn-row";
         const rst = document.createElement("button"); rst.type = "button"; rst.className = "modal-btn"; rst.innerText = "🔄 Phir Se";
-        rst.onclick = () => { rapidIdx = 0; rapidAnswers = []; rapidSec = 5; renderStage(stageEl); };
+        rst.onclick = () => { rapidIdx = 0; rapidAnswers = []; rapidSec = 5; saveIntimateProgress(); renderStage(stageEl); };
         const sendB = document.createElement("button"); sendB.type = "button"; sendB.className = "modal-btn primary"; sendB.innerText = "💬 Answers Bhejein";
         sendB.onclick = () => {
           const textOut = rapidAnswers.join("\n");
-          rapidIdx = 0; rapidAnswers = []; rapidSec = 5;
+          rapidIdx = 0; rapidAnswers = []; rapidSec = 5; saveIntimateProgress();
           sendToChat({ kind: "score_card", challengeSubtab: "intimate", title: "⚡ Rapid Fire 10 Answers", summary: textOut });
         };
         row.append(rst, sendB);
@@ -2836,22 +2980,45 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         sub.innerText = "Love ke jawab ka intezar... ⏳";
         box.appendChild(sub);
       } else {
+        const submitDareReply = async textVal => {
+          const clean = String(textVal || "").trim();
+          if (!clean) return;
+          playEmotionSound("love");
+          await chat.updateEncryptedMessage(
+            m.id,
+            { ...dec, gameData: { ...gd, replyText: clean, lastUpdatedBy: uid, lastActionText: `${gd.title}: ${clean}` } },
+            { notifyPartner: true, alertKind: "letter", gameNoticeText: `${gd.title} complete!\n${gd.prompt}\n💖 ${clean}` }
+          );
+        };
         const qRow = document.createElement("div"); qRow.className = "game-btn-row";
         ["🔥 Accepted!", "😘 Done!", "🍯 Coming Soon"].forEach(chip => {
           const qb = document.createElement("button");
           qb.type = "button"; qb.className = "game-mini-btn"; qb.innerText = chip;
-          qb.onclick = async e => {
+          qb.onclick = e => {
             e.stopPropagation();
-            playEmotionSound("love");
-            await chat.updateEncryptedMessage(
-              m.id,
-              { ...dec, gameData: { ...gd, replyText: chip, lastUpdatedBy: uid, lastActionText: `${gd.title}: ${chip}` } },
-              { notifyPartner: true, alertKind: "letter", gameNoticeText: `${gd.title} complete!\n${gd.prompt}\n💖 ${chip}` }
-            );
+            submitDareReply(chip);
           };
           qRow.appendChild(qb);
         });
         box.appendChild(qRow);
+
+        const repRow = document.createElement("div");
+        repRow.className = "game-inline-reply";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "game-inline-input";
+        inp.placeholder = "Apna naughty/sweet jawab likhein...";
+        inp.onclick = e => e.stopPropagation();
+        const sendB = document.createElement("button");
+        sendB.type = "button";
+        sendB.className = "game-mini-btn active";
+        sendB.innerText = "Bhejein";
+        sendB.onclick = e => {
+          e.stopPropagation();
+          submitDareReply(inp.value);
+        };
+        repRow.append(inp, sendB);
+        box.appendChild(repRow);
       }
       return box;
     }
@@ -2873,17 +3040,40 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         sub.innerText = "Sealed Scratch Card bhej diya — Love ke scratch karne ka intezar ⏳";
         box.appendChild(sub);
       } else {
-        const revBtn = document.createElement("button");
-        revBtn.type = "button"; revBtn.className = "game-mini-btn active";
-        revBtn.innerText = "💋 Tap karke Scratch Kholen!";
-        revBtn.onclick = async e => {
-          e.stopPropagation();
+        const revealScratchCard = async () => {
           playEmotionSound("gift");
           await chat.updateEncryptedMessage(
             m.id,
             { ...dec, gameData: { ...gd, scratched: true, lastUpdatedBy: uid, lastActionText: `💋 Scratch Card khula: ${gd.reward}` } },
             { notifyPartner: true, alertKind: "letter", gameNoticeText: `💋 Scratch Card khul gaya!\n🎁 Reward: ${gd.reward}` }
           );
+        };
+        const wrap = document.createElement("div");
+        wrap.className = "scratch-wrap";
+        wrap.style.height = "86px";
+        const under = document.createElement("div");
+        under.className = "scratch-underneath";
+        under.innerText = gd.reward || "💋 Secret Surprise";
+        const cvs = document.createElement("canvas");
+        cvs.width = 240;
+        cvs.height = 86;
+        cvs.style.cssText = "position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;";
+        wrap.append(under, cvs);
+        box.appendChild(wrap);
+        const bubbleCtrl = new AbortController();
+        setupScratchCanvas(cvs, revealScratchCard, {
+          label: "💋 Rub karke Kholen!",
+          threshold: 10,
+          externalSignal: bubbleCtrl.signal
+        });
+
+        const revBtn = document.createElement("button");
+        revBtn.type = "button"; revBtn.className = "game-mini-btn active";
+        revBtn.innerText = "💋 Tap karke Reveal Karein";
+        revBtn.onclick = e => {
+          e.stopPropagation();
+          bubbleCtrl.abort();
+          revealScratchCard();
         };
         box.appendChild(revBtn);
       }
@@ -2892,49 +3082,94 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
 
     if (gd.kind === "intimate_fantasy") {
       const items = gd.items || [];
-      const votesB = { ...(gd.votesB || {}) };
-      const res = evaluateFantasyMatches(items, gd.votesA || {}, votesB);
-      if (res.totalReviewed >= items.length) {
+      const serverVotesB = gd.votesB || {};
+      const serverRes = evaluateFantasyMatches(items, gd.votesA || {}, serverVotesB);
+      if (serverRes.totalReviewed >= items.length) {
+        fantasyChatDrafts.delete(m.id);
         const ans = document.createElement("div");
         ans.className = "game-card-answer";
-        ans.innerText = res.mutual.length
-          ? `💯 Mutual Matches (${res.mutual.length}):\n• ${res.mutual.join("\n• ")}`
+        ans.innerText = serverRes.mutual.length
+          ? `💯 Mutual Matches (${serverRes.mutual.length}):\n• ${serverRes.mutual.join("\n• ")}`
           : "🤫 Koi exact match nahi — Maybe list try karein!";
         box.appendChild(ans);
+        if (serverRes.mutual.length) {
+          const wBtn = document.createElement("button");
+          wBtn.type = "button"; wBtn.className = "game-mini-btn";
+          wBtn.innerText = "🎟️ Match Wallet Mein Save";
+          wBtn.onclick = e => { e.stopPropagation(); saveToWallet(serverRes.mutual[0], "Fantasy Match"); wBtn.innerText = "✅ Saved!"; };
+          box.appendChild(wBtn);
+        }
       } else if (gd.creator === uid) {
         const sub = document.createElement("div");
         sub.className = "game-card-sub";
-        sub.innerText = `Fantasy Deck (${res.totalReviewed}/${items.length}) — Love ki choice ka intezar ⏳`;
+        sub.innerText = `Fantasy Deck (${items.length} cards) bhej diya — Love ki choice ka intezar ⏳`;
         box.appendChild(sub);
       } else {
-        const nextIdx = res.totalReviewed;
-        const p = document.createElement("div");
-        p.className = "game-card-prompt";
-        p.innerText = `${nextIdx + 1}/${items.length}: ${items[nextIdx]}`;
-        box.appendChild(p);
-        const row = document.createElement("div"); row.className = "game-btn-row";
-        [["no", "❌ No"], ["maybe", "🤫 Maybe"], ["yes", "❤️ Yes"]].forEach(([v, lbl]) => {
-          const b = document.createElement("button");
-          b.type = "button"; b.className = "game-mini-btn" + (v === "yes" ? " active" : "");
-          b.innerText = lbl;
-          b.onclick = async e => {
-            e.stopPropagation();
-            votesB[nextIdx] = v;
-            const nextRes = evaluateFantasyMatches(items, gd.votesA || {}, votesB);
-            const done = nextRes.totalReviewed >= items.length;
-            const notice = done
-              ? `🔥 Fantasy Match Complete! ${nextRes.mutual.length} Mutual Matches mile 💯`
-              : "";
-            playEmotionSound(done ? "gift" : "love");
-            await chat.updateEncryptedMessage(
-              m.id,
-              { ...dec, gameData: { ...gd, votesB, lastUpdatedBy: uid, lastActionText: notice || `🔥 Fantasy vote ${nextIdx + 1}/${items.length}` } },
-              { notifyPartner: done, alertKind: "letter", gameNoticeText: notice }
-            );
-          };
-          row.appendChild(b);
-        });
-        box.appendChild(row);
+        let draft = fantasyChatDrafts.get(m.id);
+        if (!draft) {
+          const initVotes = { ...serverVotesB };
+          draft = { votes: initVotes, idx: Object.keys(initVotes).length };
+          fantasyChatDrafts.set(m.id, draft);
+        }
+        const stageWrap = document.createElement("div");
+        const renderFantasyBubbleStage = () => {
+          stageWrap.innerHTML = "";
+          const idx = draft.idx;
+          if (idx >= items.length) {
+            const localRes = evaluateFantasyMatches(items, gd.votesA || {}, draft.votes);
+            const sum = document.createElement("div");
+            sum.className = "game-card-sub";
+            sum.innerText = `Sab ${items.length} cards swipe ho gaye! Submit dabakar Mutual Match dekhein 💯`;
+            const actRow = document.createElement("div"); actRow.className = "game-btn-row";
+            const backBtn = document.createElement("button");
+            backBtn.type = "button"; backBtn.className = "game-mini-btn"; backBtn.innerText = "⬅ Back";
+            backBtn.onclick = e => { e.stopPropagation(); draft.idx = Math.max(0, items.length - 1); renderFantasyBubbleStage(); };
+            const subBtn = document.createElement("button");
+            subBtn.type = "button"; subBtn.className = "game-mini-btn active"; subBtn.innerText = "💯 Match Result Dekhein";
+            subBtn.onclick = async e => {
+              e.stopPropagation();
+              const finalVotes = { ...draft.votes };
+              fantasyChatDrafts.delete(m.id);
+              const notice = `🔥 Fantasy Match Complete! ${localRes.mutual.length} Mutual Matches mile 💯`;
+              playEmotionSound("gift");
+              await chat.updateEncryptedMessage(
+                m.id,
+                { ...dec, gameData: { ...gd, votesB: finalVotes, lastUpdatedBy: uid, lastActionText: notice } },
+                { notifyPartner: true, alertKind: "letter", gameNoticeText: notice }
+              );
+            };
+            actRow.append(backBtn, subBtn);
+            stageWrap.append(sum, actRow);
+            return;
+          }
+          const p = document.createElement("div");
+          p.className = "game-card-prompt";
+          p.innerText = `${idx + 1}/${items.length}: ${items[idx]}`;
+          stageWrap.appendChild(p);
+          const row = document.createElement("div"); row.className = "game-btn-row";
+          if (idx > 0) {
+            const backBtn = document.createElement("button");
+            backBtn.type = "button"; backBtn.className = "game-mini-btn"; backBtn.innerText = "⬅";
+            backBtn.onclick = e => { e.stopPropagation(); draft.idx = Math.max(0, idx - 1); renderFantasyBubbleStage(); };
+            row.appendChild(backBtn);
+          }
+          [["no", "❌ No"], ["maybe", "🤫 Maybe"], ["yes", "❤️ Yes"]].forEach(([v, lbl]) => {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "game-mini-btn" + (draft.votes[idx] === v || v === "yes" ? " active" : "");
+            b.innerText = lbl;
+            b.onclick = e => {
+              e.stopPropagation();
+              draft.votes[idx] = v;
+              draft.idx = idx + 1;
+              playEmotionSound("love");
+              renderFantasyBubbleStage();
+            };
+            row.appendChild(b);
+          });
+          stageWrap.appendChild(row);
+        };
+        renderFantasyBubbleStage();
+        box.appendChild(stageWrap);
       }
       return box;
     }
@@ -3005,6 +3240,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       if (gd.accepted) {
         sub.innerText = `✅ Wishes Accepted!\n• ${(gd.wishes || []).join("\n• ")}`;
         box.appendChild(sub);
+        const wBtn = document.createElement("button");
+        wBtn.type = "button"; wBtn.className = "game-mini-btn";
+        wBtn.innerText = "🎟️ Wallet Mein Save";
+        wBtn.onclick = e => { e.stopPropagation(); saveToWallet((gd.wishes || []).join(" · "), "3 Secret Wishes"); wBtn.innerText = "✅ Saved!"; };
+        box.appendChild(wBtn);
       } else if (gd.creator === uid) {
         sub.innerText = "3 Secret Wishes bhej di — Love ke accept karne ka intezar ⏳";
         box.appendChild(sub);
@@ -3036,7 +3276,13 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
       hintEl.className = "game-card-sub";
       hintEl.innerText = `Hint: ${gd.hint || ""}`;
       box.appendChild(hintEl);
-      if (!gd.unlocked && gd.creator !== uid) {
+      if (gd.unlocked) {
+        const wBtn = document.createElement("button");
+        wBtn.type = "button"; wBtn.className = "game-mini-btn";
+        wBtn.innerText = "🎟️ Wallet Save";
+        wBtn.onclick = e => { e.stopPropagation(); saveToWallet(gd.secretText, "Blurred Riddle"); wBtn.innerText = "✅ Saved!"; };
+        box.appendChild(wBtn);
+      } else if (gd.creator !== uid) {
         const row = document.createElement("div"); row.className = "game-inline-reply";
         const inp = document.createElement("input"); inp.type = "text"; inp.className = "game-inline-input"; inp.placeholder = "Password guess karo...";
         inp.onclick = e => e.stopPropagation();
@@ -3071,6 +3317,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         ans.className = "game-card-answer";
         ans.innerText = "🫡 Hukam Manzoor Ho Gaya! 👑";
         box.appendChild(ans);
+        const wBtn = document.createElement("button");
+        wBtn.type = "button"; wBtn.className = "game-mini-btn";
+        wBtn.innerText = "🎟️ Wallet Save";
+        wBtn.onclick = e => { e.stopPropagation(); saveToWallet(gd.command, "Boss Command"); wBtn.innerText = "✅ Saved!"; };
+        box.appendChild(wBtn);
       } else if (gd.creator !== uid) {
         const b = document.createElement("button");
         b.type = "button"; b.className = "game-mini-btn active"; b.innerText = "🫡 Hukam Manzoor!";
@@ -3152,18 +3403,23 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         waitEl.innerText = "⏳ Partner ke counter-bid ya Lock ka intezar...";
         box.appendChild(waitEl);
       } else {
+        const submitBid = async bidText => {
+          const clean = String(bidText || "").trim();
+          if (!clean) return;
+          playEmotionSound("kiss");
+          await chat.updateEncryptedMessage(
+            m.id,
+            { ...dec, gameData: { ...gd, currentBid: clean, highestBidder: uid, lastUpdatedBy: uid, lastActionText: `🔨 New Bid: ${clean}` } },
+            { notifyPartner: true, alertKind: "letter", gameNoticeText: "" }
+          );
+        };
         const row = document.createElement("div"); row.className = "game-btn-row";
         ["💋 +5 Kisses", "🍯 45s Honey", "🍫 45s Choc"].forEach(bidStr => {
           const b = document.createElement("button");
           b.type = "button"; b.className = "game-mini-btn"; b.innerText = bidStr;
-          b.onclick = async e => {
+          b.onclick = e => {
             e.stopPropagation();
-            playEmotionSound("kiss");
-            await chat.updateEncryptedMessage(
-              m.id,
-              { ...dec, gameData: { ...gd, currentBid: bidStr, highestBidder: uid, lastUpdatedBy: uid, lastActionText: `🔨 New Bid: ${bidStr}` } },
-              { notifyPartner: true, alertKind: "letter", gameNoticeText: "" }
-            );
+            submitBid(bidStr);
           };
           row.appendChild(b);
         });
@@ -3180,6 +3436,24 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         };
         row.appendChild(lockB);
         box.appendChild(row);
+
+        const bidCustomRow = document.createElement("div");
+        bidCustomRow.className = "game-inline-reply";
+        const bidInp = document.createElement("input");
+        bidInp.type = "text";
+        bidInp.className = "game-inline-input";
+        bidInp.placeholder = "Apni custom bid likhein (e.g. 2m massage)...";
+        bidInp.onclick = e => e.stopPropagation();
+        const bidSend = document.createElement("button");
+        bidSend.type = "button";
+        bidSend.className = "game-mini-btn";
+        bidSend.innerText = "Bid Lagao";
+        bidSend.onclick = e => {
+          e.stopPropagation();
+          submitBid(bidInp.value);
+        };
+        bidCustomRow.append(bidInp, bidSend);
+        box.appendChild(bidCustomRow);
       }
       return box;
     }
@@ -3344,12 +3618,63 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     p.className = "game-card-sub";
     p.innerText = gd.planText || "";
     box.appendChild(p);
+    if (gd.planSuggestion) {
+      const sug = document.createElement("div");
+      sug.className = "game-card-sub";
+      sug.style.cssText = "color:#ad1457;font-weight:600;margin-top:4px;";
+      sug.innerText = `✍️ Partner Tweak: ${gd.planSuggestion}`;
+      box.appendChild(sug);
+    }
     if (gd.approved) {
       const ans = document.createElement("div");
       ans.className = "game-card-answer";
       ans.innerText = "🌙 Tonight's Plan Locked! ❤️";
       box.appendChild(ans);
-    } else if (gd.creator !== uid) {
+      const wBtn = document.createElement("button");
+      wBtn.type = "button"; wBtn.className = "game-mini-btn";
+      wBtn.innerText = "🎟️ Plan Wallet Mein Save";
+      wBtn.onclick = e => {
+        e.stopPropagation();
+        const combined = gd.planSuggestion ? `${gd.planText}\n(+ ${gd.planSuggestion})` : gd.planText;
+        saveToWallet(combined, "Tonight's Plan");
+        wBtn.innerText = "✅ Saved!";
+      };
+      box.appendChild(wBtn);
+    } else if ((gd.lastEditor || gd.creator) !== uid) {
+      const tweakRow = document.createElement("div");
+      tweakRow.className = "game-inline-reply";
+      const tweakInp = document.createElement("input");
+      tweakInp.type = "text";
+      tweakInp.className = "game-inline-input";
+      tweakInp.placeholder = "Plan mein kuch add / tweak likhein...";
+      tweakInp.onclick = e => e.stopPropagation();
+      const tweakBtn = document.createElement("button");
+      tweakBtn.type = "button";
+      tweakBtn.className = "game-mini-btn";
+      tweakBtn.innerText = "✍️ Suggest";
+      tweakBtn.onclick = async e => {
+        e.stopPropagation();
+        const v = tweakInp.value.trim();
+        if (!v) return;
+        playEmotionSound("love");
+        await chat.updateEncryptedMessage(
+          m.id,
+          {
+            ...dec,
+            gameData: {
+              ...gd,
+              planSuggestion: v,
+              lastEditor: uid,
+              lastUpdatedBy: uid,
+              lastActionText: `✍️ Tonight's Plan Tweak: ${v}`
+            }
+          },
+          { notifyPartner: true, alertKind: "letter", gameNoticeText: "" }
+        );
+      };
+      tweakRow.append(tweakInp, tweakBtn);
+      box.appendChild(tweakRow);
+
       const b = document.createElement("button");
       b.type = "button"; b.className = "game-mini-btn active"; b.innerText = "🌙 Lock Tonight's Plan!";
       b.onclick = async e => {
@@ -3362,6 +3687,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
         );
       };
       box.appendChild(b);
+    } else {
+      const waitEl = document.createElement("div");
+      waitEl.className = "game-card-sub";
+      waitEl.innerText = "⏳ Partner ke tweak ya Lock ka intezar...";
+      box.appendChild(waitEl);
     }
     return box;
   }
@@ -3380,6 +3710,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal }) {
     saveToWallet,
     claimWalletGift,
     stopLoops,
+    reloadCustomConfig() {
+      customCfg = readJson(INTIMATE_CUSTOM_KEY, {});
+      if (rootEl && document.getElementById("games-modal")?.style.display === "flex") {
+        renderIntimateHub();
+      }
+    },
     openIntimateChallenge() {
       openGamesModal?.("intimate");
     }

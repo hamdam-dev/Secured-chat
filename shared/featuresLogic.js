@@ -211,7 +211,7 @@ export function canEditMessage(msg, myUid, nowMs = Date.now(), maxWindowMs = 15 
   if (!msg || !myUid || msg.sender !== myUid || msg.isPending) return false;
   const dec = msg.decrypted;
   if (!dec || typeof dec.text !== "string") return false;
-  if (dec.imageData || dec.audioData || dec.giftData || dec.gameData || dec.capsuleData || dec.songCard || dec.walletRedeem || dec.walletGift || dec.carePing || dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard) {
+  if (dec.imageData || dec.audioData || dec.giftData || dec.gameData || dec.capsuleData || dec.songCard || dec.walletRedeem || dec.walletGift || dec.carePing || dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard) {
     return false;
   }
   const createdMs = (msg.createdAtSec || 0) * 1000;
@@ -255,3 +255,105 @@ export function normalizeBackupBundle(raw) {
     pinnedReacts: Array.isArray(raw.pinnedReacts) ? raw.pinnedReacts.slice(0, 12) : []
   };
 }
+
+export function resolveNightMoodKey(myDesireText = "", partnerDesireText = "") {
+  const ownLabel = String(myDesireText || "").trim();
+  const partnerLabel = String(partnerDesireText || "").trim();
+  const ownMatch = ownLabel ? NIGHT_DESIRES.find(d => d.label === ownLabel || d.key === ownLabel) : null;
+  if (ownMatch) return ownMatch.key;
+  const partnerMatch = partnerLabel ? NIGHT_DESIRES.find(d => d.label === partnerLabel || d.key === partnerLabel) : null;
+  return partnerMatch ? partnerMatch.key : "";
+}
+
+export const CLOSENESS_FX_MODES = [
+  { key: "hug", icon: "🤗", label: "Warm Hug", caption: "Dooriyan mita kar ek garam jhappi 💖" },
+  { key: "heartbeat", icon: "💓", label: "Heartbeat Sync", caption: "Dil ki dhadkan tumhare naam 💓" },
+  { key: "kiss", icon: "😘", label: "Flying Kisses", caption: "Meethi si pappi hawaon ke zariye 💋" },
+  { key: "starbridge", icon: "🌌", label: "Star Bridge", caption: "Alag shehar, ek hi aasman ke neeche ✨" }
+];
+
+export const CODEWORD_CARD_PRESETS = [
+  {
+    key: "chocolate",
+    emoji: "🍫",
+    variant: "chocolate",
+    title: "Sweet Chocolate Card",
+    tagline: "Pighalta hua meetha pyar — sirf tumhare liye 🍫✨",
+    defaultNote: "Aaj mera Chocolate mood tumhari yaad mein bohot sweet ho raha hai 😉💖",
+    fx: "kiss"
+  },
+  {
+    key: "honey",
+    emoji: "🍯",
+    variant: "honey",
+    title: "Golden Honey Card",
+    tagline: "Shehad jaisa meetha ehsaas & warm glow 🍯💛",
+    defaultNote: "Mere Honey ki yaad aa rahi hai — door reh kar bhi dil bilkul paas hai 🔥🍯",
+    fx: "heartbeat"
+  },
+  {
+    key: "duo",
+    emoji: "🍫🍯",
+    variant: "duo",
+    title: "Honey × Chocolate Duo",
+    tagline: "Humara secret combo — pyar, masti aur kareebi 💞",
+    defaultNote: "Jab hum milenge to Honey & Chocolate dono ki kami poori karni hai 😘✨",
+    fx: "hug"
+  },
+  {
+    key: "cuddle_hug",
+    emoji: "🤗",
+    variant: "hug",
+    title: "Long-Distance Hug",
+    tagline: "Aankhein band karo, yeh jhappi mehsoos karo 🫂✨",
+    defaultNote: "Kaash abhi tumhe zor se gale laga sakta/sakti — sab theek hai meri jaan 💖",
+    fx: "hug"
+  },
+  {
+    key: "star_bridge",
+    emoji: "🌌",
+    variant: "starbridge",
+    title: "Sky Bridge Promise",
+    tagline: "Faaslay jitne bhi hon, hum ek hi chand dekhte hain 🌙",
+    defaultNote: "Har raat sone se pehle mera akhri khayal sirf tum hote ho 🌌💫",
+    fx: "starbridge"
+  }
+];
+
+export function buildCodewordCardPayload({
+  presetKey = "chocolate",
+  note = "",
+  veil = false,
+  fxMode = ""
+} = {}) {
+  const preset = CODEWORD_CARD_PRESETS.find(p => p.key === presetKey) || CODEWORD_CARD_PRESETS[0];
+  const validFx = CLOSENESS_FX_MODES.some(f => f.key === fxMode) ? fxMode : preset.fx;
+  const cleanNote = String(note || "").trim().slice(0, 220) || preset.defaultNote;
+  return {
+    key: preset.key,
+    variant: preset.variant,
+    emoji: preset.emoji,
+    title: preset.title,
+    tagline: preset.tagline,
+    note: cleanNote,
+    veil: Boolean(veil),
+    fx: validFx
+  };
+}
+
+export function resolveClosenessFxForPayload(dec = {}) {
+  if (!dec || typeof dec !== "object") return "";
+  if (dec.closenessFx && CLOSENESS_FX_MODES.some(f => f.key === dec.closenessFx)) {
+    return dec.closenessFx;
+  }
+  if (dec.codewordCard?.fx && CLOSENESS_FX_MODES.some(f => f.key === dec.codewordCard.fx)) {
+    return dec.codewordCard.fx;
+  }
+  if (dec.carePing?.label) {
+    const lbl = String(dec.carePing.label).toLowerCase();
+    if (lbl.includes("hug") || lbl.includes("cuddle") || lbl.includes("saath")) return "hug";
+    if (lbl.includes("pappi") || lbl.includes("kiss")) return "kiss";
+  }
+  return "";
+}
+

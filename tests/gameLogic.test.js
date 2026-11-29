@@ -40,7 +40,10 @@ import {
   resolveLiveLudoTurnAccess,
   SCORE_DUEL_GAMES,
   createScoreDuel,
-  submitScoreDuelTurn
+  submitScoreDuelTurn,
+  enqueueSnakeDirection,
+  computeBreakerBounceVx,
+  canSubmitScoreDuel
 } from "../shared/gameLogic.js";
 
 test("Tic-Tac-Toe detects win, winning line, and blocks occupied cells", () => {
@@ -329,6 +332,39 @@ test("Score Duel creates and resolves both higher-is-better and lower-is-better 
   assert.equal(memDraw.winner, "draw");
 });
 
+test("Snake direction queue buffers two rapid perpendicular turns and blocks reversals", () => {
+  let q = [];
+  q = enqueueSnakeDirection(q, "right", "up");
+  assert.deepEqual(q, ["up"]);
+  q = enqueueSnakeDirection(q, "right", "left");
+  assert.deepEqual(q, ["up", "left"]);
+  // Reject 3rd item & reversal of queue tail
+  q = enqueueSnakeDirection(q, "right", "down");
+  assert.deepEqual(q, ["up", "left"]);
 
+  // Direct 180 reversal from currentDir rejected when queue empty
+  assert.deepEqual(enqueueSnakeDirection([], "right", "left"), []);
+});
 
+test("Brick Breaker bounce guarantees non-zero horizontal velocity at paddle center", () => {
+  const centerVx = computeBreakerBounceVx(0);
+  assert.ok(Math.abs(centerVx) >= 48);
+  assert.equal(computeBreakerBounceVx(-0.05), -48);
+  assert.equal(computeBreakerBounceVx(0.8), 152);
+});
 
+test("canSubmitScoreDuel prevents premature or incomplete Puzzle, Memory, Reflex, and zero-score duels", () => {
+  assert.equal(canSubmitScoreDuel("puzzle", { solved: false, moves: 1 }).ok, false);
+  assert.equal(canSubmitScoreDuel("puzzle", { solved: true, moves: 0 }).ok, false);
+  assert.equal(canSubmitScoreDuel("puzzle", { solved: true, moves: 14 }).ok, true);
+
+  assert.equal(canSubmitScoreDuel("memory", { solved: false, moves: 4 }).ok, false);
+  assert.equal(canSubmitScoreDuel("memory", { solved: true, moves: 9 }).ok, true);
+
+  assert.equal(canSubmitScoreDuel("reflex", { rounds: 2, avgMs: 250 }).ok, false);
+  assert.equal(canSubmitScoreDuel("reflex", { rounds: 3, avgMs: 235 }).ok, true);
+
+  assert.equal(canSubmitScoreDuel("catcher", { score: 0, finished: false }).ok, false);
+  assert.equal(canSubmitScoreDuel("catcher", { score: 0, finished: true }).ok, true);
+  assert.equal(canSubmitScoreDuel("g2048", { score: 64, finished: false }).ok, true);
+});

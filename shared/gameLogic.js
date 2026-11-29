@@ -993,6 +993,38 @@ export function submitScoreDuelTurn(gd, { uid = "", score = 0, detail = "" } = {
   };
 }
 
+export function enqueueSnakeDirection(queue = [], currentDir = "right", nextDir = "") {
+  const valid = new Set(["up", "down", "left", "right"]);
+  const base = Array.isArray(queue) ? queue.filter(d => valid.has(d)).slice(0, 2) : [];
+  if (!valid.has(nextDir) || base.length >= 2) return base;
+  const opp = { up: "down", down: "up", left: "right", right: "left" };
+  const effectiveDir = base.length ? base[base.length - 1] : currentDir;
+  if (nextDir === effectiveDir || opp[effectiveDir] === nextDir) return base;
+  return [...base, nextDir];
+}
 
+export function computeBreakerBounceVx(offset = 0, maxSpeed = 190, minAbsSpeed = 48) {
+  const clamped = Math.max(-1, Math.min(1, Number(offset) || 0));
+  const raw = clamped * maxSpeed;
+  if (Math.abs(raw) >= minAbsSpeed) return raw;
+  return clamped < 0 ? -minAbsSpeed : minAbsSpeed;
+}
 
-
+export function canSubmitScoreDuel(gameKey = "", snap = {}) {
+  if (gameKey === "puzzle") {
+    if (Boolean(snap?.solved) && Number(snap?.moves) > 0) return { ok: true, reason: "" };
+    return { ok: false, reason: "Pehle Sliding Puzzle solve karein, phir Live Duel bhejein!" };
+  }
+  if (gameKey === "memory") {
+    if (Boolean(snap?.solved) && Number(snap?.moves) > 0) return { ok: true, reason: "" };
+    return { ok: false, reason: "Pehle saare Heart Memory pairs match karein!" };
+  }
+  if (gameKey === "reflex") {
+    if (Number(snap?.rounds) >= 3 && Number(snap?.avgMs) > 0) return { ok: true, reason: "" };
+    return { ok: false, reason: "Pehle Love Reflex ke 3 rounds complete karein!" };
+  }
+  if (Number(snap?.score) > 0 || Boolean(snap?.finished)) {
+    return { ok: true, reason: "" };
+  }
+  return { ok: false, reason: "Pehle game khel kar score banayein, phir Live Duel bhejein!" };
+}

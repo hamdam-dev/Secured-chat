@@ -1,4 +1,4 @@
-import { escapeHtml, playEmotionSound } from "./crypto.js";
+import { escapeHtml, playEmotionSound, encryptPayload, decryptPayload } from "./crypto.js";
 import {
   createInitialTttBoard,
   checkTttWinningLine,
@@ -40,12 +40,18 @@ import {
   resolveLiveLudoTurnAccess,
   SCORE_DUEL_GAMES,
   createScoreDuel,
-  submitScoreDuelTurn
+  submitScoreDuelTurn,
+  enqueueSnakeDirection,
+  computeBreakerBounceVx,
+  canSubmitScoreDuel
 } from "../shared/gameLogic.js";
 import {
   isLiveGameFinished,
   describeLiveGameTurn,
-  pickActiveResumeGame
+  pickActiveResumeGame,
+  resolvePreferredLiveBinding,
+  findOpenPartnerScoreDuel,
+  mergeCustomDeckSync
 } from "../shared/chatLogic.js";
 import {
   DEFAULT_SAZA_WHEEL,
@@ -56,6 +62,7 @@ import {
 import { createIntimateGamesManager } from "./intimateGames.js";
 
 const UNIVERSAL_CUSTOM_KEY = "sc_custom_games_v2";
+const INTIMATE_CUSTOM_KEY = "sc_intimate_custom_v1";
 const GAMES_PROGRESS_KEY = "sc_games_progress_v1";
 
 const TDW_BANK = {
@@ -239,14 +246,23 @@ function shuffleCopy(arr) {
   return [...arr].sort(() => Math.random() - 0.5);
 }
 
-export function createGamesManager({ getAuth, chat }) {
+export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   const modal = document.getElementById("games-modal");
   const openBtn = document.getElementById("games-btn");
   const closeBtn = document.getElementById("close-games-btn");
+  let customSyncTimer = null;
+  let lastCustomSyncAt = 0;
+  function notifyCustomDecksChanged() {
+    clearTimeout(customSyncTimer);
+    customSyncTimer = setTimeout(() => {
+      onCustomDeckChanged?.();
+    }, 350);
+  }
   const intimateGames = createIntimateGamesManager({
     getAuth,
     chat,
-    openGamesModal: key => openGameSubtab(key || "intimate")
+    openGamesModal: key => openGameSubtab(key || "intimate"),
+    onCustomDeckChanged: notifyCustomDecksChanged
   });
 
   const ludoBoardEl = document.getElementById("ludo-board-grid");
@@ -308,6 +324,11 @@ export function createGamesManager({ getAuth, chat }) {
   const activeGameBar = document.getElementById("active-game-bar");
   const activeGamePreviewEl = document.getElementById("active-game-preview");
   const minimizeBtn = document.getElementById("minimize-games-btn");
+  const lockDraftGuesses = new Map();
+  const quizDraftAnswers = new Map();
+  const wordPeekCreatorIds = new Set();
+  const pendingConfirmTimers = new Map();
+  let duelWarningTimer = null;
 
   // Universal Custom / Saza Bank state
   let activeSazaCat = "saza";
@@ -324,10 +345,50 @@ export function createGamesManager({ getAuth, chat }) {
     }
   }
 
-  function writeCustomBank(nextObj) {
+  function writeCustomBank(nextObj, skipSync = false) {
     try {
       localStorage.setItem(UNIVERSAL_CUSTOM_KEY, JSON.stringify(nextObj || {}));
     } catch {}
+    if (!skipSync) notifyCustomDecksChanged();
+  }
+
+  function readIntimateCustomStore() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(INTIMATE_CUSTOM_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async function exportCustomDecksCipher() {
+    return encryptPayload({
+      universal: readCustomBank(),
+      intimate: readIntimateCustomStore()
+    });
+  }
+
+  async function applyRemoteCustomDecks(syncObj) {
+    if (!syncObj || !syncObj.cipher) return;
+    const at = Number(syncObj.at || 0);
+    if (at && at <= lastCustomSyncAt) return;
+    const dec = await decryptPayload(syncObj.cipher).catch(() => null);
+    if (!dec || typeof dec !== "object") return;
+    if (at) lastCustomSyncAt = at;
+
+    if (dec.universal && typeof dec.universal === "object") {
+      const mergedUniv = mergeCustomDeckSync(readCustomBank(), dec.universal, 60);
+      writeCustomBank(mergedUniv, true);
+      populateLudoStakeSelect();
+      if (sazaModal?.style.display === "flex") renderSazaBankModal();
+    }
+    if (dec.intimate && typeof dec.intimate === "object") {
+      const mergedInt = mergeCustomDeckSync(readIntimateCustomStore(), dec.intimate, 60);
+      try {
+        localStorage.setItem(INTIMATE_CUSTOM_KEY, JSON.stringify(mergedInt));
+      } catch {}
+      intimateGames.reloadCustomConfig?.();
+    }
   }
 
   function getCategoryDefaults(cat) {
@@ -476,6 +537,7 @@ export function createGamesManager({ getAuth, chat }) {
   let snakeSpeed = "easy";
   let snakeState = createSnakeState(SNAKE_GRID);
   let snakeNextDir = "right";
+  let snakeDirQueue = [];
   let snakeRunning = false;
   let snakePaused = false;
   let snakeTimerInt = null;
@@ -839,7 +901,55 @@ export function createGamesManager({ getAuth, chat }) {
     el.textContent = text;
   }
 
+  function requireInlineConfirm(btn, confirmKey, warningText, resetMs = 4200) {
+    if (!btn) return true;
+    const prevTimer = pendingConfirmTimers.get(confirmKey);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      pendingConfirmTimers.delete(confirmKey);
+      if (btn.dataset.origLabel) btn.innerText = btn.dataset.origLabel;
+      delete btn.dataset.origLabel;
+      return true;
+    }
+    btn.dataset.origLabel = btn.innerText;
+    btn.innerText = warningText;
+    playEmotionSound("chime");
+    const timer = setTimeout(() => {
+      pendingConfirmTimers.delete(confirmKey);
+      if (btn.dataset.origLabel) {
+        btn.innerText = btn.dataset.origLabel;
+        delete btn.dataset.origLabel;
+      }
+    }, resetMs);
+    pendingConfirmTimers.set(confirmKey, timer);
+    return false;
+  }
+
+  function showDuelValidationNotice(gameKey, msg) {
+    const bannerEl = document.getElementById(`duel-banner-${gameKey}`);
+    playEmotionSound("chime");
+    if (bannerEl) {
+      setLiveBanner(bannerEl, `⚠️ ${msg}`, false);
+      clearTimeout(duelWarningTimer);
+      duelWarningTimer = setTimeout(() => updateLiveBannersUI(), 3600);
+    }
+  }
+
+  function hasLocalProgressForDuelKey(gk) {
+    if (gk === "pop") return popPaused || (popScore > 0 && popTimeLeft > 0 && popTimeLeft < 15);
+    if (gk === "g2048") return g2048Score > 0 && can2048Move(g2048Board);
+    if (gk === "puzzle") return puzzleMoves > 0 && !puzzleSolved;
+    if (gk === "catcher") return catcherPaused || (catcherScore > 0 && catcherLives > 0 && catcherTimeLeft > 0);
+    if (gk === "snake") return snakePaused || (snakeState.score > 0 && snakeState.alive);
+    if (gk === "breaker") return breakerPaused || (breakerScore > 0 && breakerLives > 0 && breakerBricks.some(b => b.alive));
+    if (gk === "memory") return memMoves > 0 && memMatched.size < memCards.length;
+    if (gk === "reflex") return reflexRound > 0 && reflexRound < 3;
+    return false;
+  }
+
   function hydrateLiveBindingsFromChat() {
+    const msgs = chat.getLoadedMessages?.() || [];
+    const uid = myUid();
     const kinds = [
       ["ludo", () => liveLudoMsg, val => { liveLudoMsg = val; }],
       ["c4", () => liveC4Msg, val => { liveC4Msg = val; }],
@@ -847,14 +957,8 @@ export function createGamesManager({ getAuth, chat }) {
       ["dots", () => liveDotsMsg, val => { liveDotsMsg = val; }]
     ];
     for (const [kind, getter, setter] of kinds) {
-      const boundId = activeLiveBindings[kind];
-      let msg = boundId ? chat.getMessageById?.(boundId) : null;
-      if (!msg && getter()?.id) {
-        msg = chat.getMessageById?.(getter().id) || getter();
-      }
-      if (!msg && !boundId) {
-        msg = chat.getLatestLiveGameMsg?.(kind, false) || null;
-      }
+      const boundId = activeLiveBindings[kind] || getter()?.id || "";
+      const msg = resolvePreferredLiveBinding(msgs, kind, boundId);
       if (msg?.id && msg.decrypted?.gameData?.kind === kind) {
         setter({ id: msg.id, dec: msg.decrypted });
         activeLiveBindings[kind] = msg.id;
@@ -862,6 +966,36 @@ export function createGamesManager({ getAuth, chat }) {
         setter(null);
         activeLiveBindings[kind] = "";
       }
+    }
+
+    Object.keys(SCORE_DUEL_GAMES).forEach(gk => {
+      const boundDuelId = activeDuelIds[gk];
+      const existing = boundDuelId ? chat.getMessageById?.(boundDuelId) : null;
+      const existingGd = existing?.decrypted?.gameData;
+      const stillValid = Boolean(
+        existingGd &&
+        existingGd.kind === "score_duel" &&
+        !existingGd.winner &&
+        existingGd.playerA !== uid &&
+        (!existingGd.playerB || existingGd.playerB === uid)
+      );
+      if (!stillValid) {
+        const found = findOpenPartnerScoreDuel(msgs, gk, uid);
+        activeDuelIds[gk] = found?.id || "";
+      }
+    });
+  }
+
+  function renderVisibleLivePane() {
+    if (modal?.style.display !== "flex") return;
+    if (activeTab === "ludo") {
+      renderLudoBoard();
+    } else if (activeTab === "easy" && activeSubtabs.easy === "easy:c4") {
+      renderC4Local();
+    } else if (activeTab === "easy" && activeSubtabs.easy === "easy:ttt") {
+      renderTttLocal();
+    } else if (activeTab === "hard" && activeSubtabs.hard === "hard:dots") {
+      renderDotsLocal();
     }
   }
 
@@ -1274,6 +1408,7 @@ export function createGamesManager({ getAuth, chat }) {
     hydrateLiveBindingsFromChat();
     if (modal?.style.display === "flex") {
       updateLiveBannersUI();
+      renderVisibleLivePane();
     }
     refreshActiveGameBar();
   });
@@ -1605,7 +1740,13 @@ export function createGamesManager({ getAuth, chat }) {
     }, "letter");
   });
 
-  document.getElementById("send-ludo-chat-btn")?.addEventListener("click", async () => {
+  document.getElementById("send-ludo-chat-btn")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    if (liveLudoMsg?.dec?.gameData && !isLiveGameFinished(liveLudoMsg.dec.gameData)) {
+      if (!requireInlineConfirm(btn, "new_live_ludo", "⚠️ Chal raha match badlega — Dubara dabao")) {
+        return;
+      }
+    }
     const uid = myUid();
     const stake = ludoSelectedStake || "";
     const initLudo = buildInitialLudo("chat", ludoQuick);
@@ -1992,10 +2133,19 @@ export function createGamesManager({ getAuth, chat }) {
   // =========================================
   // 3. ASAN GAMES (CONNECT 4, TTT, RPS, QUIZ, POP RUSH)
   // =========================================
-  async function submitOrLaunchScoreDuel(gameKey, score, detail, titleOverride = "") {
+  async function submitOrLaunchScoreDuel(gameKey, score, detail, titleOverride = "", stateSnap = {}) {
+    const check = canSubmitScoreDuel(gameKey, stateSnap);
+    if (!check.ok) {
+      showDuelValidationNotice(gameKey, check.reason);
+      return false;
+    }
     const uid = myUid();
-    const duelId = activeDuelIds[gameKey];
-    const duelMsg = duelId ? chat.getMessageById?.(duelId) : null;
+    let duelId = activeDuelIds[gameKey];
+    let duelMsg = duelId ? chat.getMessageById?.(duelId) : null;
+    if (!duelMsg?.decrypted?.gameData || duelMsg.decrypted.gameData.winner || duelMsg.decrypted.gameData.playerA === uid) {
+      duelMsg = findOpenPartnerScoreDuel(chat.getLoadedMessages?.() || [], gameKey, uid);
+      duelId = duelMsg?.id || "";
+    }
     if (duelMsg?.decrypted?.gameData?.kind === "score_duel" && !duelMsg.decrypted.gameData.winner && duelMsg.decrypted.gameData.playerA !== uid) {
       const updatedGd = submitScoreDuelTurn(duelMsg.decrypted.gameData, { uid, score, detail });
       if (updatedGd) {
@@ -2014,7 +2164,7 @@ export function createGamesManager({ getAuth, chat }) {
             gameNoticeText: updatedGd.lastActionText
           }
         );
-        return;
+        return true;
       }
     }
 
@@ -2033,6 +2183,7 @@ export function createGamesManager({ getAuth, chat }) {
       saveGamesProgress();
       refreshActiveGameBar();
     }
+    return true;
   }
 
   async function playLiveC4Move(msgId, dec, col) {
@@ -2186,7 +2337,13 @@ export function createGamesManager({ getAuth, chat }) {
     refreshActiveGameBar();
   });
 
-  document.getElementById("start-c4-btn")?.addEventListener("click", async () => {
+  document.getElementById("start-c4-btn")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    if (liveC4Msg?.dec?.gameData && !isLiveGameFinished(liveC4Msg.dec.gameData)) {
+      if (!requireInlineConfirm(btn, "new_live_c4", "⚠️ Active C4 chal raha hai — Dubara dabao")) {
+        return;
+      }
+    }
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -2361,7 +2518,13 @@ export function createGamesManager({ getAuth, chat }) {
     refreshActiveGameBar();
   });
 
-  document.getElementById("start-ttt-btn")?.addEventListener("click", async () => {
+  document.getElementById("start-ttt-btn")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    if (liveTttMsg?.dec?.gameData && !isLiveGameFinished(liveTttMsg.dec.gameData)) {
+      if (!requireInlineConfirm(btn, "new_live_ttt", "⚠️ Active TTT chal raha hai — Dubara dabao")) {
+        return;
+      }
+    }
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -2596,7 +2759,13 @@ export function createGamesManager({ getAuth, chat }) {
   });
   document.getElementById("pop-rush-share-btn")?.addEventListener("click", async () => {
     stopPopRush(false);
-    await submitOrLaunchScoreDuel("pop", popScore, `${popScore} pts (15s)`, "Heart Pop Rush (15s)");
+    await submitOrLaunchScoreDuel(
+      "pop",
+      popScore,
+      `${popScore} pts (15s)`,
+      "Heart Pop Rush (15s)",
+      { score: popScore, finished: popTimeLeft <= 0 }
+    );
   });
 
   // =========================================
@@ -2670,7 +2839,13 @@ export function createGamesManager({ getAuth, chat }) {
 
   document.getElementById("g2048-share-btn")?.addEventListener("click", async () => {
     const maxTile = Math.max(...g2048Board);
-    await submitOrLaunchScoreDuel("g2048", g2048Score, `${g2048Score} pts (Tile ${maxTile})`, "Couple 2048 Duel");
+    await submitOrLaunchScoreDuel(
+      "g2048",
+      g2048Score,
+      `${g2048Score} pts (Tile ${maxTile})`,
+      "Couple 2048 Duel",
+      { score: g2048Score, finished: !can2048Move(g2048Board) }
+    );
   });
 
   // Dil Ka Lock Solo + Challenge
@@ -2930,7 +3105,13 @@ export function createGamesManager({ getAuth, chat }) {
     refreshActiveGameBar();
   });
 
-  document.getElementById("start-dots-btn")?.addEventListener("click", async () => {
+  document.getElementById("start-dots-btn")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    if (liveDotsMsg?.dec?.gameData && !isLiveGameFinished(liveDotsMsg.dec.gameData)) {
+      if (!requireInlineConfirm(btn, "new_live_dots", "⚠️ Active Dots chal raha hai — Dubara dabao")) {
+        return;
+      }
+    }
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -3117,14 +3298,14 @@ export function createGamesManager({ getAuth, chat }) {
 
   document.getElementById("puzzle-reset-btn")?.addEventListener("click", () => resetSlidingPuzzle(puzzleSize));
   document.getElementById("puzzle-share-btn")?.addEventListener("click", async () => {
-    stopPuzzleTimer();
-    const scoreVal = puzzleMoves || 999;
-    await submitOrLaunchScoreDuel(
+    const ok = await submitOrLaunchScoreDuel(
       "puzzle",
-      scoreVal,
+      puzzleMoves,
       `${puzzleMoves} moves (${puzzleSeconds}s)`,
-      `Sliding Puzzle (${puzzleSize}×${puzzleSize})`
+      `Sliding Puzzle (${puzzleSize}×${puzzleSize})`,
+      { solved: puzzleSolved, moves: puzzleMoves }
     );
+    if (ok) stopPuzzleTimer();
   });
 
   // =========================================
@@ -3307,8 +3488,15 @@ export function createGamesManager({ getAuth, chat }) {
   }
 
   document.getElementById("catcher-share-btn")?.addEventListener("click", async () => {
+    const finished = catcherLives <= 0 || catcherTimeLeft <= 0;
     stopCatcherLoop(false);
-    await submitOrLaunchScoreDuel("catcher", catcherScore, `${catcherScore} pts`, `Heart Catcher (${catcherDiff === "hard" ? "Mushkil" : "Asan"})`);
+    await submitOrLaunchScoreDuel(
+      "catcher",
+      catcherScore,
+      `${catcherScore} pts`,
+      `Heart Catcher (${catcherDiff === "hard" ? "Mushkil" : "Asan"})`,
+      { score: catcherScore, finished }
+    );
   });
 
   // LOVE SNAKE CANVAS
@@ -3377,6 +3565,7 @@ export function createGamesManager({ getAuth, chat }) {
     if (!resume || !snakeState.alive || snakeState.won) {
       snakeState = createSnakeState(SNAKE_GRID);
       snakeNextDir = "right";
+      snakeDirQueue = [];
     }
     snakePaused = false;
     if (snakeOverlay) snakeOverlay.style.display = "none";
@@ -3392,7 +3581,9 @@ export function createGamesManager({ getAuth, chat }) {
         saveGamesProgress();
         return;
       }
-      const next = stepSnakeState(snakeState, snakeNextDir, SNAKE_GRID);
+      const nextTurn = snakeDirQueue.length ? snakeDirQueue.shift() : snakeState.dir;
+      snakeNextDir = nextTurn;
+      const next = stepSnakeState(snakeState, nextTurn, SNAKE_GRID);
       snakeState = next;
       if (next.ate) playEmotionSound("happy");
       if (next.score > snakeBest) {
@@ -3420,6 +3611,7 @@ export function createGamesManager({ getAuth, chat }) {
     stopSnakeLoop(false);
     snakeState = createSnakeState(SNAKE_GRID);
     snakeNextDir = "right";
+    snakeDirQueue = [];
     snakePaused = false;
     saveGamesProgress();
     updateSnakeHud();
@@ -3431,7 +3623,8 @@ export function createGamesManager({ getAuth, chat }) {
   });
   modal?.querySelectorAll("[data-snake-dir]").forEach(btn => {
     btn.addEventListener("click", () => {
-      snakeNextDir = btn.dataset.snakeDir;
+      snakeDirQueue = enqueueSnakeDirection(snakeDirQueue, snakeState.dir, btn.dataset.snakeDir);
+      if (snakeDirQueue.length) snakeNextDir = snakeDirQueue[0];
       if (!snakeRunning && snakeOverlay?.style.display !== "none") startSnakeGame(snakePaused);
     });
   });
@@ -3447,13 +3640,22 @@ export function createGamesManager({ getAuth, chat }) {
       const dx = e.changedTouches[0].clientX - sx;
       const dy = e.changedTouches[0].clientY - sy;
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 16) return;
-      snakeNextDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+      const swipeDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+      snakeDirQueue = enqueueSnakeDirection(snakeDirQueue, snakeState.dir, swipeDir);
+      if (snakeDirQueue.length) snakeNextDir = snakeDirQueue[0];
     }, { passive: true });
   }
 
   document.getElementById("snake-share-btn")?.addEventListener("click", async () => {
+    const finished = !snakeState.alive || snakeState.won;
     stopSnakeLoop(false);
-    await submitOrLaunchScoreDuel("snake", snakeState.score, `${snakeState.score} pts`, `Love Snake (${snakeSpeed === "hard" ? "Fast" : "Slow"})`);
+    await submitOrLaunchScoreDuel(
+      "snake",
+      snakeState.score,
+      `${snakeState.score} pts`,
+      `Love Snake (${snakeSpeed === "hard" ? "Fast" : "Slow"})`,
+      { score: snakeState.score, finished }
+    );
   });
 
   // DIL BRICK BREAKER CANVAS
@@ -3554,7 +3756,7 @@ export function createGamesManager({ getAuth, chat }) {
     ) {
       breakerBall.y = paddleTop - 7;
       const offset = (breakerBall.x - breakerPaddleX) / 38;
-      breakerBall.vx = offset * 190;
+      breakerBall.vx = computeBreakerBounceVx(offset, 190, 48);
       breakerBall.vy = -Math.abs(breakerBall.vy);
       playEmotionSound("chime");
     }
@@ -3656,8 +3858,16 @@ export function createGamesManager({ getAuth, chat }) {
   }
 
   document.getElementById("breaker-share-btn")?.addEventListener("click", async () => {
+    const cleared = breakerBricks.length > 0 && breakerBricks.every(b => !b.alive);
+    const finished = breakerLives <= 0 || cleared;
     stopBreakerLoop(false);
-    await submitOrLaunchScoreDuel("breaker", breakerScore, `${breakerScore} pts`, "Dil Brick Breaker");
+    await submitOrLaunchScoreDuel(
+      "breaker",
+      breakerScore,
+      `${breakerScore} pts`,
+      "Dil Brick Breaker",
+      { score: breakerScore, finished }
+    );
   });
 
   // KEYBOARD ROUTING ACROSS 2048, CATCHER, SNAKE, BREAKER
@@ -3672,10 +3882,15 @@ export function createGamesManager({ getAuth, chat }) {
         if (e.key === "ArrowLeft" || e.key === "a") breakerKeys.left = true;
         if (e.key === "ArrowRight" || e.key === "d") breakerKeys.right = true;
       } else if (sub === "arcade:snake" && snakeRunning) {
-        if (e.key === "ArrowUp" || e.key === "w") { e.preventDefault(); snakeNextDir = "up"; }
-        if (e.key === "ArrowDown" || e.key === "s") { e.preventDefault(); snakeNextDir = "down"; }
-        if (e.key === "ArrowLeft" || e.key === "a") { e.preventDefault(); snakeNextDir = "left"; }
-        if (e.key === "ArrowRight" || e.key === "d") { e.preventDefault(); snakeNextDir = "right"; }
+        let dirKey = "";
+        if (e.key === "ArrowUp" || e.key === "w") { e.preventDefault(); dirKey = "up"; }
+        if (e.key === "ArrowDown" || e.key === "s") { e.preventDefault(); dirKey = "down"; }
+        if (e.key === "ArrowLeft" || e.key === "a") { e.preventDefault(); dirKey = "left"; }
+        if (e.key === "ArrowRight" || e.key === "d") { e.preventDefault(); dirKey = "right"; }
+        if (dirKey) {
+          snakeDirQueue = enqueueSnakeDirection(snakeDirQueue, snakeState.dir, dirKey);
+          if (snakeDirQueue.length) snakeNextDir = snakeDirQueue[0];
+        }
       }
     } else if (activeTab === "hard" && activeSubtabs.hard === "hard:2048") {
       if (e.key === "ArrowLeft") { e.preventDefault(); handle2048Move("left"); }
@@ -3782,14 +3997,15 @@ export function createGamesManager({ getAuth, chat }) {
     refreshActiveGameBar();
   });
   document.getElementById("memory-share-btn")?.addEventListener("click", async () => {
-    stopMemoryTimer();
-    const scoreVal = memMoves || 99;
-    await submitOrLaunchScoreDuel(
+    const solved = memCards.length > 0 && memMatched.size >= memCards.length;
+    const ok = await submitOrLaunchScoreDuel(
       "memory",
-      scoreVal,
+      memMoves,
       `${memMoves} moves (${memSeconds}s)`,
-      `Heart Memory (${memPairsCount === 8 ? "4×4" : "4×3"})`
+      `Heart Memory (${memPairsCount === 8 ? "4×4" : "4×3"})`,
+      { solved, moves: memMoves }
     );
+    if (ok) stopMemoryTimer();
   });
 
   // LOVE REFLEX DUEL (3 ROUNDS)
@@ -3885,8 +4101,14 @@ export function createGamesManager({ getAuth, chat }) {
     stopReflex();
     const avg = reflexTimes.length
       ? Math.round(reflexTimes.reduce((s, n) => s + n, 0) / reflexTimes.length)
-      : (reflexBestAvg || 500);
-    await submitOrLaunchScoreDuel("reflex", avg, `${avg} ms avg`, "Love Reflex Duel");
+      : 0;
+    await submitOrLaunchScoreDuel(
+      "reflex",
+      avg,
+      `${avg} ms avg`,
+      "Love Reflex Duel",
+      { rounds: reflexTimes.length, avgMs: avg }
+    );
   });
 
   // =========================================
@@ -4081,7 +4303,14 @@ export function createGamesManager({ getAuth, chat }) {
       });
 
       if (!solved && !failed && gd.creator !== uid) {
-        const guess = ["❤️", "❤️", "❤️", "❤️"];
+        let guess = lockDraftGuesses.get(m.id);
+        if (!Array.isArray(guess) || guess.length !== 4) {
+          const lastAttempt = attempts[attempts.length - 1]?.guess;
+          guess = Array.isArray(lastAttempt) && lastAttempt.length === 4
+            ? [...lastAttempt]
+            : ["❤️", "❤️", "❤️", "❤️"];
+          lockDraftGuesses.set(m.id, guess);
+        }
         const picker = document.createElement("div");
         picker.className = "lock-secret-picker";
         for (let i = 0; i < 4; i++) {
@@ -4093,6 +4322,7 @@ export function createGamesManager({ getAuth, chat }) {
             e.stopPropagation();
             const cur = LOCK_EMOJIS.indexOf(guess[i]);
             guess[i] = LOCK_EMOJIS[(cur + 1) % LOCK_EMOJIS.length];
+            lockDraftGuesses.set(m.id, guess);
             b.innerText = guess[i];
           };
           picker.appendChild(b);
@@ -4108,6 +4338,8 @@ export function createGamesManager({ getAuth, chat }) {
           const res = evaluateCodeGuess(secret, guess);
           const nextAttempts = [...attempts, { guess: [...guess], exact: res.exact, partial: res.partial }];
           const nextFailed = !res.solved && nextAttempts.length >= 7;
+          if (res.solved || nextFailed) lockDraftGuesses.delete(m.id);
+          else lockDraftGuesses.set(m.id, [...guess]);
           playEmotionSound(res.solved ? "gift" : "chime");
           const endNotice = res.solved
             ? `🔐 Dil Ka Lock ${nextAttempts.length} tries mein Crack ho gaya! 🎉`
@@ -4128,6 +4360,8 @@ export function createGamesManager({ getAuth, chat }) {
           );
         };
         box.appendChild(tryBtn);
+      } else {
+        lockDraftGuesses.delete(m.id);
       }
       return box;
     }
@@ -4485,10 +4719,45 @@ export function createGamesManager({ getAuth, chat }) {
       } else if (gd.creator === uid) {
         const sub = document.createElement("div");
         sub.className = "game-card-sub";
-        sub.innerText = "Quiz bhej diya gaya — Love ke jawab ka intezar ⏳";
+        sub.innerText = `Quiz (${qs.length} sawal) bhej diya — Love ke jawab ka intezar ⏳`;
         box.appendChild(sub);
+
+        const prevWrap = document.createElement("div");
+        prevWrap.style.display = "none";
+        qs.forEach((item, qi) => {
+          const row = document.createElement("div");
+          row.className = "game-card-sub";
+          row.innerText = `${qi + 1}. ${item.q} (Sahi: ${item.opts?.[item.correct] || "—"})`;
+          prevWrap.appendChild(row);
+        });
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "game-mini-btn";
+        toggleBtn.innerText = "👁️ Sawal Dekhein";
+        toggleBtn.onclick = e => {
+          e.stopPropagation();
+          const show = prevWrap.style.display === "none";
+          prevWrap.style.display = show ? "block" : "none";
+          toggleBtn.innerText = show ? "🙈 Chhupayein" : "👁️ Sawal Dekhein";
+        };
+        box.append(toggleBtn, prevWrap);
       } else {
-        const answers = [...(gd.partnerAnswers || [])];
+        let answers = quizDraftAnswers.get(m.id);
+        if (!Array.isArray(answers) || answers.length !== qs.length) {
+          answers = Array.from({ length: qs.length }, (_, qi) => gd.partnerAnswers?.[qi]);
+          quizDraftAnswers.set(m.id, answers);
+        }
+        const submitBtn = document.createElement("button");
+        submitBtn.type = "button";
+        const refreshSubmitLabel = () => {
+          const filled = answers.filter(x => x !== undefined && x !== null).length;
+          const ready = qs.length > 0 && filled === qs.length;
+          submitBtn.className = "game-mini-btn" + (ready ? " active" : "");
+          submitBtn.innerText = ready
+            ? "✅ Answers Submit Karein"
+            : `📋 Sab Sawal Chunein (${filled}/${qs.length})`;
+        };
+
         qs.forEach((item, qi) => {
           const qDiv = document.createElement("div");
           qDiv.className = "quiz-play-q";
@@ -4499,55 +4768,59 @@ export function createGamesManager({ getAuth, chat }) {
 
           const optRow = document.createElement("div");
           optRow.className = "quiz-opt-col";
+          const optButtons = [];
           (item.opts || []).forEach((op, oi) => {
             const b = document.createElement("button");
             b.type = "button";
             b.className = "game-mini-btn" + (answers[qi] === oi ? " active" : "");
             b.innerText = op;
-            b.onclick = async e => {
+            b.onclick = e => {
               e.stopPropagation();
               answers[qi] = oi;
-              const allAnswered = qs.every((_, idx) => answers[idx] !== undefined);
-              if (allAnswered) {
-                const { score } = scoreQuizAnswers(qs, answers);
-                playEmotionSound("gift");
-                const notice = `🧠 Couple Quiz Complete! Score: ${score}/${qs.length} Match! 💯💖`;
-                await chat.updateEncryptedMessage(
-                  m.id,
-                  {
-                    ...dec,
-                    gameData: {
-                      ...gd,
-                      partnerAnswers: answers,
-                      completed: true,
-                      score,
-                      lastUpdatedBy: uid,
-                      lastActionText: notice
-                    }
-                  },
-                  { notifyPartner: true, alertKind: "letter", gameNoticeText: notice }
-                );
-              } else {
-                await chat.updateEncryptedMessage(
-                  m.id,
-                  {
-                    ...dec,
-                    gameData: {
-                      ...gd,
-                      partnerAnswers: answers,
-                      lastUpdatedBy: uid,
-                      lastActionText: `🧠 Quiz progress: ${answers.filter(x => x !== undefined).length}/${qs.length} sawal`
-                    }
-                  },
-                  { notifyPartner: false }
-                );
-              }
+              quizDraftAnswers.set(m.id, answers);
+              optButtons.forEach((ob, idx) => ob.classList.toggle("active", idx === oi));
+              refreshSubmitLabel();
+              playEmotionSound("chime");
             };
+            optButtons.push(b);
             optRow.appendChild(b);
           });
           qDiv.appendChild(optRow);
           box.appendChild(qDiv);
         });
+
+        refreshSubmitLabel();
+        submitBtn.onclick = async e => {
+          e.stopPropagation();
+          const allAnswered = qs.length > 0 && qs.every((_, idx) => answers[idx] !== undefined && answers[idx] !== null);
+          if (!allAnswered) {
+            playEmotionSound("chime");
+            const missing = qs.length - answers.filter(x => x !== undefined && x !== null).length;
+            submitBtn.innerText = `⚠️ ${missing} sawal baqi hain!`;
+            return;
+          }
+          const finalAnswers = [...answers];
+          quizDraftAnswers.delete(m.id);
+          const { score } = scoreQuizAnswers(qs, finalAnswers);
+          playEmotionSound("gift");
+          const notice = `🧠 Couple Quiz Complete! Score: ${score}/${qs.length} Match! 💯💖`;
+          await chat.updateEncryptedMessage(
+            m.id,
+            {
+              ...dec,
+              gameData: {
+                ...gd,
+                partnerAnswers: finalAnswers,
+                completed: true,
+                score,
+                lastUpdatedBy: uid,
+                lastActionText: notice
+              }
+            },
+            { notifyPartner: true, alertKind: "letter", gameNoticeText: notice }
+          );
+        };
+        box.appendChild(submitBtn);
       }
       return box;
     }
@@ -4569,10 +4842,31 @@ export function createGamesManager({ getAuth, chat }) {
       hint.innerText = `Hint: ${gd.hint} • ❤️ ${Math.max(0, 6 - wrong)}/6`;
       box.appendChild(hint);
 
+      const showCreatorPeek = gd.creator === uid && wordPeekCreatorIds.has(m.id);
       const wordDisplay = document.createElement("div");
       wordDisplay.className = "word-mask-display";
-      wordDisplay.innerText = (solved || failed) ? gd.word.split("").join(" ") : getMaskedWord(gd.word, guessed);
+      wordDisplay.innerText = (solved || failed || showCreatorPeek) ? gd.word.split("").join(" ") : getMaskedWord(gd.word, guessed);
       box.appendChild(wordDisplay);
+
+      if (gd.creator === uid && !solved && !failed) {
+        const peekBtn = document.createElement("button");
+        peekBtn.type = "button";
+        peekBtn.className = "game-mini-btn";
+        peekBtn.innerText = showCreatorPeek ? "🙈 Word Chhupayein" : "👁️ Word Dekhein";
+        peekBtn.onclick = e => {
+          e.stopPropagation();
+          if (wordPeekCreatorIds.has(m.id)) {
+            wordPeekCreatorIds.delete(m.id);
+            wordDisplay.innerText = getMaskedWord(gd.word, guessed);
+            peekBtn.innerText = "👁️ Word Dekhein";
+          } else {
+            wordPeekCreatorIds.add(m.id);
+            wordDisplay.innerText = gd.word.split("").join(" ");
+            peekBtn.innerText = "🙈 Word Chhupayein";
+          }
+        };
+        box.appendChild(peekBtn);
+      }
 
       if (solved) {
         const win = document.createElement("div");
@@ -4642,6 +4936,17 @@ export function createGamesManager({ getAuth, chat }) {
           : (gd.winner === "A" ? "🏆 ❤️ Challenger Jeeta!" : "🏆 😘 Partner Jeeta!");
         sub.innerText = `❤️ A: ${gd.detailA}\n😘 B: ${gd.detailB}\n${winLbl}`;
         box.appendChild(sub);
+
+        const rematchBtn = document.createElement("button");
+        rematchBtn.type = "button";
+        rematchBtn.className = "game-mini-btn active";
+        rematchBtn.innerText = "🔄 Rematch Khelein";
+        rematchBtn.onclick = e => {
+          e.stopPropagation();
+          const gk = gd.gameKey || "catcher";
+          openGameSubtab(gd.challengeSubtab || SCORE_DUEL_GAMES[gk]?.subtab || "arcade:catcher");
+        };
+        box.appendChild(rematchBtn);
       } else if (gd.playerA === uid) {
         sub.innerText = `Aapka Score: ${gd.detailA}\n⏳ Partner ke beat karne ka intezar...`;
         box.appendChild(sub);
@@ -4656,6 +4961,11 @@ export function createGamesManager({ getAuth, chat }) {
         playBtn.onclick = e => {
           e.stopPropagation();
           const gk = gd.gameKey || "catcher";
+          if (hasLocalProgressForDuelKey(gk)) {
+            if (!requireInlineConfirm(playBtn, `duel_reset_${m.id}`, "⚠️ Paused game reset hogi — Dubara dabao")) {
+              return;
+            }
+          }
           activeDuelIds[gk] = m.id;
           preferredResumeMsgId = m.id;
           // Reset partner's local run cleanly for a fair duel
@@ -4663,7 +4973,7 @@ export function createGamesManager({ getAuth, chat }) {
           else if (gk === "g2048") { g2048Board = create2048Board(); g2048Score = 0; }
           else if (gk === "puzzle") { resetSlidingPuzzle(puzzleSize); }
           else if (gk === "catcher") { stopCatcherLoop(false); catcherScore = 0; catcherLives = 3; catcherTimeLeft = 30; catcherItems = []; }
-          else if (gk === "snake") { stopSnakeLoop(false); snakeState = createSnakeState(SNAKE_GRID); snakeNextDir = "right"; }
+          else if (gk === "snake") { stopSnakeLoop(false); snakeState = createSnakeState(SNAKE_GRID); snakeNextDir = "right"; snakeDirQueue = []; }
           else if (gk === "breaker") { stopBreakerLoop(false); breakerScore = 0; breakerLives = 3; resetBreakerBricks(); }
           else if (gk === "memory") { startMemoryGame(); }
           else if (gk === "reflex") { stopReflex(); reflexPhase = "idle"; reflexRound = 0; reflexTimes = []; }
@@ -4741,7 +5051,10 @@ export function createGamesManager({ getAuth, chat }) {
       liveDotsMsg = { id: m.id, dec: m.decrypted };
       if (isModalOpen && activeTab === "hard" && activeSubtabs.hard === "hard:dots") renderDotsLocal();
     }
-    if (isModalOpen) updateLiveBannersUI();
+    if (isModalOpen) {
+      updateLiveBannersUI();
+      renderVisibleLivePane();
+    }
     saveGamesProgress();
     refreshActiveGameBar();
   }
@@ -4783,6 +5096,8 @@ export function createGamesManager({ getAuth, chat }) {
     stopTransientLoops,
     handleLiveMessageUpdate,
     refreshActiveGameBar,
+    exportCustomDecksCipher,
+    applyRemoteCustomDecks,
     openWalletModal: intimateGames.openWalletModal,
     claimWalletGift: intimateGames.claimWalletGift
   };

@@ -8,7 +8,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,6 +33,7 @@ public class MainActivity extends BridgeActivity {
     private PowerManager powerManager;
     private PowerManager.WakeLock proximityWakeLock;
     private AudioManager audioManager;
+    private AudioFocusRequest voiceFocusRequest;
     private Vibrator vibrator;
     private NotificationManager notificationManager;
 
@@ -152,6 +155,41 @@ public class MainActivity extends BridgeActivity {
         return false;
     }
 
+    private void requestVoiceFocus() {
+        try {
+            if (audioManager == null) return;
+            setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (voiceFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                    voiceFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(true)
+                        .setOnAudioFocusChangeListener(focusChange -> {})
+                        .build();
+                }
+                audioManager.requestAudioFocus(voiceFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void abandonVoiceFocus() {
+        try {
+            setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && voiceFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(voiceFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(null);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void applySpeaker(boolean useSpeaker) {
         try {
             if (audioManager == null) return;
@@ -184,8 +222,9 @@ public class MainActivity extends BridgeActivity {
                 if (chosen != null) {
                     audioManager.setCommunicationDevice(chosen);
                 }
+            } else {
+                audioManager.setSpeakerphoneOn(useSpeaker);
             }
-            audioManager.setSpeakerphoneOn(useSpeaker);
         } catch (Throwable ignored) {}
     }
 
@@ -193,6 +232,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void startProximity(final boolean useSpeaker) {
             runOnUiThread(() -> {
+                requestVoiceFocus();
                 applySpeaker(useSpeaker);
                 applyProximity(!useSpeaker && !isExternalHeadsetConnected());
             });
@@ -201,6 +241,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setSpeaker(final boolean useSpeaker) {
             runOnUiThread(() -> {
+                requestVoiceFocus();
                 applySpeaker(useSpeaker);
                 applyProximity(!useSpeaker && !isExternalHeadsetConnected());
             });
@@ -220,12 +261,14 @@ public class MainActivity extends BridgeActivity {
         public void stopProximity() {
             runOnUiThread(() -> {
                 applyProximity(false);
+                abandonVoiceFocus();
                 try {
                     if (audioManager != null) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             audioManager.clearCommunicationDevice();
+                        } else {
+                            audioManager.setSpeakerphoneOn(false);
                         }
-                        audioManager.setSpeakerphoneOn(false);
                         audioManager.setMode(AudioManager.MODE_NORMAL);
                     }
                 } catch (Throwable ignored) {}

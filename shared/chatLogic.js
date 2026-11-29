@@ -40,6 +40,7 @@ export function getBubblePreviewText(dec) {
   if (dec.questionCard) return `🃏 ${dec.questionCard.question || "Dil Ki Baat"}`;
   if (dec.ritualCard) return `${dec.ritualCard.mode === "night" ? "🌙 Goodnight Ritual" : "☀️ Morning Ritual"}: ${dec.ritualCard.prompt || "Daily Ritual"}`;
   if (dec.periodCard) return `🌸 Period Care: ${dec.periodCard.title || "Comfort Care"}`;
+  if (dec.codewordCard) return `${dec.codewordCard.emoji || "🍫"} ${dec.codewordCard.title || "Secret Codeword Card"}`;
   if (dec.gameData) return `🎮 ${dec.gameData.title || dec.gameData.kind || "Couple Game"}`;
   if (dec.vibeCard) return `✨ ${dec.vibeCard.headline || "Daily Vibe Summary"}`;
   if (dec.giftData) return `🎁 Gift: ${dec.giftData.label}`;
@@ -85,6 +86,8 @@ export function buildMessageSignature(m) {
     hasImg: Boolean(dec.imageData),
     hasAud: Boolean(dec.audioData),
     gift: dec.giftData?.label || "",
+    cw: dec.codewordCard ? `${dec.codewordCard.key}|${dec.codewordCard.veil ? 1 : 0}|${dec.codewordCard.note || ""}` : "",
+    cfx: dec.closenessFx || "",
     wg: dec.walletGift?.giftId || "",
     cap: dec.capsuleData ? `${dec.capsuleData.unlockAtMs}` : "",
     song: dec.songCard?.title || "",
@@ -103,8 +106,8 @@ export function buildMessageSignature(m) {
 
 export function getIncomingAlertKind(dec) {
   if (!dec || typeof dec !== "object") return "message";
-  if (dec.carePing) return "ping";
-  if (dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.gameData || dec.walletGift || dec.capsuleData || dec.songCard) return "letter";
+  if (dec.carePing || dec.closenessFx) return "ping";
+  if (dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard || dec.gameData || dec.walletGift || dec.capsuleData || dec.songCard) return "letter";
   return "message";
 }
 
@@ -337,4 +340,80 @@ export function pickActiveResumeGame(messages = [], myUid = "", preferredMsgId =
   return myTurnGame || active[0];
 }
 
+export function resolvePreferredLiveBinding(messages = [], kind = "", currentBoundId = "") {
+  if (!kind) return null;
+  const sorted = sortMessages(messages || []);
+  let currentMsg = null;
+  let latestOpen = null;
+  let latestAny = null;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const m = sorted[i];
+    const gd = m?.decrypted?.gameData;
+    if (!m?.id || !gd || gd.kind !== kind) continue;
+    if (!latestAny) latestAny = m;
+    if (!latestOpen && !isLiveGameFinished(gd)) latestOpen = m;
+    if (currentBoundId && m.id === currentBoundId) currentMsg = m;
+  }
+  if (currentMsg && !isLiveGameFinished(currentMsg.decrypted?.gameData)) {
+    return currentMsg;
+  }
+  if (latestOpen) {
+    return latestOpen;
+  }
+  return currentMsg || latestAny || null;
+}
+
+export function findOpenPartnerScoreDuel(messages = [], gameKey = "", myUid = "") {
+  if (!gameKey || !myUid) return null;
+  const sorted = sortMessages(messages || []);
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const m = sorted[i];
+    const gd = m?.decrypted?.gameData;
+    if (!m?.id || !gd || gd.kind !== "score_duel" || gd.gameKey !== gameKey) continue;
+    if (gd.winner) continue;
+    if (gd.playerA === myUid) continue;
+    if (gd.playerB && gd.playerB !== myUid) continue;
+    return m;
+  }
+  return null;
+}
+
+export function pickMediaUploadBudget(dataUrlLength = 0, maxSafeChars = 680000) {
+  const len = Math.max(0, Number(dataUrlLength) || 0);
+  const limit = Math.max(10000, Number(maxSafeChars) || 680000);
+  const bytesApprox = Math.round(len * 0.75);
+  if (len <= 0) {
+    return { ok: false, bytesApprox: 0, reason: "empty" };
+  }
+  if (len > limit) {
+    return { ok: false, bytesApprox, reason: "oversize" };
+  }
+  return { ok: true, bytesApprox, reason: "ok" };
+}
+
+export function mergeCustomDeckSync(localStore = {}, remoteStore = {}, maxItems = 60) {
+  const base = localStore && typeof localStore === "object" ? { ...localStore } : {};
+  const remote = remoteStore && typeof remoteStore === "object" ? remoteStore : {};
+  for (const [key, remoteVal] of Object.entries(remote)) {
+    const localVal = base[key];
+    if (Array.isArray(remoteVal)) {
+      const localArr = Array.isArray(localVal) ? localVal : [];
+      const seen = new Set();
+      const merged = [];
+      for (const item of [...localArr, ...remoteVal]) {
+        const sig = typeof item === "string" ? item.trim().toLowerCase() : JSON.stringify(item);
+        if (!sig || seen.has(sig)) continue;
+        seen.add(sig);
+        merged.push(typeof item === "string" ? item.trim() : item);
+        if (merged.length >= maxItems) break;
+      }
+      base[key] = merged;
+    } else if (remoteVal && typeof remoteVal === "object" && !Array.isArray(remoteVal)) {
+      base[key] = { ...(localVal && typeof localVal === "object" ? localVal : {}), ...remoteVal };
+    } else if (localVal === undefined && remoteVal !== undefined) {
+      base[key] = remoteVal;
+    }
+  }
+  return base;
+}
 

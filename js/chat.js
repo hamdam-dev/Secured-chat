@@ -11,7 +11,8 @@ import {
   shouldApplyGameSync,
   upsertGameSyncEntry,
   isLiveGameFinished,
-  extractActiveLiveGameIds
+  extractActiveLiveGameIds,
+  pickMediaUploadBudget
 } from "../shared/chatLogic.js";
 import {
   EMOJI_SECTIONS,
@@ -20,7 +21,16 @@ import {
   addRecentEmoji
 } from "../shared/emojiCatalog.js";
 import { isMessageExpired, shouldNotifyCreatorOnMessageChange } from "../shared/gameLogic.js";
-import { isCapsuleUnlocked, formatCountdownMs, canEditMessage } from "../shared/featuresLogic.js";
+import {
+  isCapsuleUnlocked,
+  formatCountdownMs,
+  canEditMessage,
+  CLOSENESS_FX_MODES,
+  CODEWORD_CARD_PRESETS,
+  buildCodewordCardPayload,
+  resolveClosenessFxForPayload
+} from "../shared/featuresLogic.js";
+import { buildCodewordArtworkSvg, playClosenessAnimation, spawnBurstParticles } from "./closenessFx.js";
 
 const MSG_CACHE_KEY = "sc_msg_cache_v1";
 const DELETED_LOCAL_KEY = "sc_deleted_local_v1";
@@ -94,6 +104,7 @@ export function createChatManager({
   let renderedOrder = [];
   let oldestTimestamp = null;
   let isFirstMsgLoad = true;
+  let hasInitialRendered = false;
   let unsubMsgs = null;
   let replyingToText = null;
   let typingTimeout = null;
@@ -127,6 +138,26 @@ export function createChatManager({
   const viewOnceBtn = document.getElementById("view-once-btn");
   const teaseBlurCheck = document.getElementById("tease-blur-checkbox");
   const teaseBlurBtn = document.getElementById("tease-blur-btn");
+  let inlineNoticeTimer = null;
+
+  function showInlineChatNotice(msg) {
+    if (!msg) return;
+    let el = document.getElementById("chat-inline-notice");
+    if (!el && messagesContainer?.parentNode) {
+      el = document.createElement("div");
+      el.id = "chat-inline-notice";
+      el.className = "live-game-banner";
+      el.style.cssText = "margin:4px 12px 0;display:none;";
+      messagesContainer.parentNode.insertBefore(el, messagesContainer);
+    }
+    if (!el) return;
+    el.innerText = msg;
+    el.style.display = "block";
+    clearTimeout(inlineNoticeTimer);
+    inlineNoticeTimer = setTimeout(() => {
+      el.style.display = "none";
+    }, 4200);
+  }
 
   function readJson(key, fallback) {
     try {
@@ -367,6 +398,8 @@ export function createChatManager({
     if (myEmoji) {
       const rec = addRecentEmoji(readJson(RECENT_REACTS_KEY, []), myEmoji, 12);
       writeJson(RECENT_REACTS_KEY, rec);
+      const bubbleEl = renderedElements.get(msgId)?.el;
+      if (bubbleEl) spawnBurstParticles(bubbleEl, [myEmoji, "💖", "✨"]);
     }
 
     const user = getAuth()?.currentUser;
@@ -835,11 +868,11 @@ export function createChatManager({
     }
   }
 
-  function buildBubbleElement(m) {
+  function buildBubbleElement(m, animateEnter = false) {
     const dec = m.decrypted || {};
     const isMine = m.sender === myUid || m.isPending;
     const div = document.createElement("div");
-    div.className = `msg-bubble ${isMine ? "msg-sent" : "msg-received"}${m.isPending ? " msg-pending" : ""}`;
+    div.className = `msg-bubble ${isMine ? "msg-sent" : "msg-received"}${m.isPending ? " msg-pending" : ""}${animateEnter ? " msg-enter" : ""}`;
     div.dataset.id = m.id;
     if (selectedIds.has(m.id)) div.classList.add("msg-selected");
 
@@ -1050,6 +1083,63 @@ export function createChatManager({
       pCard.className = "period-card-msg";
       pCard.innerHTML = `<div class="game-card-head">${escapeHtml(pc.emoji || "🌸")} ${escapeHtml(pc.title || "Period Comfort Care")}</div><div class="game-card-sub">${escapeHtml(pc.note || "Aaj sirf pyar aur aaram ❤️")}</div>`;
       div.appendChild(pCard);
+    } else if (dec.codewordCard) {
+      allowDoubleTapReact = true;
+      const cw = dec.codewordCard;
+      const cBox = document.createElement("div");
+      cBox.className = `codeword-card-msg cw-${escapeHtml(cw.variant || "chocolate")}${cw.veil ? " cw-veiled" : ""}`;
+      let revealed = !cw.veil;
+      cBox.innerHTML = `
+        <div class="cw-card-art">${buildCodewordArtworkSvg(cw.variant || "chocolate")}</div>
+        <div class="cw-card-head">${escapeHtml(cw.emoji || "🍫")} ${escapeHtml(cw.title || "Secret Codeword Card")}</div>
+        <div class="cw-card-tagline">${escapeHtml(cw.tagline || "")}</div>
+        <div class="cw-card-note">${escapeHtml(cw.note || "")}</div>
+        ${cw.veil ? `<div class="cw-veil-overlay"><span>🫣 Tap to Unveil Secret</span></div>` : ""}
+      `;
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "cw-card-actions";
+      const feelBtn = document.createElement("button");
+      feelBtn.type = "button";
+      feelBtn.className = "game-mini-btn active";
+      feelBtn.innerText = "✨ Feel Animation";
+      feelBtn.onclick = e => {
+        e.stopPropagation();
+        playEmotionSound("love");
+        playClosenessAnimation(cw.fx || "heartbeat", cw.tagline || "");
+      };
+      const missBtn = document.createElement("button");
+      missBtn.type = "button";
+      missBtn.className = "game-mini-btn";
+      missBtn.innerText = "💓 Feel Back";
+      missBtn.onclick = async e => {
+        e.stopPropagation();
+        playEmotionSound("love");
+        playClosenessAnimation(cw.fx || "hug");
+        await sendEncryptedMessage({
+          carePing: { emoji: cw.emoji || "💞", label: `${cw.title} Felt!`, sub: "Dil ko bilkul paas mehsoos hua 💖" },
+          closenessFx: cw.fx || "hug"
+        }, "ping");
+      };
+      actionsRow.append(feelBtn, missBtn);
+      cBox.appendChild(actionsRow);
+      cBox.onclick = e => {
+        if (selectedIds.size > 0) return;
+        e.stopPropagation();
+        if (!revealed) {
+          revealed = true;
+          cBox.classList.remove("cw-veiled");
+          cBox.classList.add("cw-unveiled");
+          cBox.querySelector(".cw-veil-overlay")?.remove();
+          playEmotionSound("gift");
+          playClosenessAnimation(cw.fx || "kiss", cw.tagline || "");
+        } else {
+          cBox.classList.remove("cw-melt-pop");
+          void cBox.offsetWidth;
+          cBox.classList.add("cw-melt-pop");
+          spawnBurstParticles(cBox, [cw.emoji || "💖", "✨", "💕"]);
+        }
+      };
+      div.appendChild(cBox);
     } else if (dec.gameData && gameRenderer) {
       div.appendChild(gameRenderer(m));
     } else if (dec.letterData) {
@@ -1376,6 +1466,7 @@ export function createChatManager({
 
     const reactionDisplayList = getDisplayReactionsList(m.reactions, m.reaction);
     if (reactionDisplayList.length) {
+      div.classList.add("has-reaction");
       const rPill = document.createElement("span");
       rPill.className = "msg-reaction-pill";
       rPill.innerText = reactionDisplayList.join(" ");
@@ -1459,32 +1550,44 @@ export function createChatManager({
       renderedElements.delete(id);
     });
 
-    let cursorNode = loadOlderBtn.nextSibling;
-    toUpsert.forEach(({ msg }) => {
+    let cursorNode = loadOlderBtn?.parentNode === messagesContainer
+      ? loadOlderBtn.nextSibling
+      : messagesContainer.firstChild;
+    toUpsert.forEach(({ msg, isNew }) => {
       const sig = buildMessageSignature(msg) + (msg.isPending ? "_p" : "");
       const existing = renderedElements.get(msg.id);
       let el = existing?.el;
 
       if (!el || existing.sig !== sig) {
-        const nextEl = buildBubbleElement(msg);
+        const shouldAnimate = Boolean(isNew && hasInitialRendered);
+        const nextEl = buildBubbleElement(msg, shouldAnimate);
         if (el && el.parentNode === messagesContainer) {
           messagesContainer.replaceChild(nextEl, el);
+          if (cursorNode === el) {
+            cursorNode = nextEl;
+          }
         }
         el = nextEl;
         renderedElements.set(msg.id, { el, sig });
       }
 
-      while (cursorNode && !cursorNode.classList?.contains("msg-bubble")) {
+      while (
+        cursorNode &&
+        cursorNode.parentNode === messagesContainer &&
+        !cursorNode.classList?.contains("msg-bubble")
+      ) {
         cursorNode = cursorNode.nextSibling;
       }
-      if (el !== cursorNode) {
-        messagesContainer.insertBefore(el, cursorNode || null);
+      const refNode = cursorNode && cursorNode.parentNode === messagesContainer ? cursorNode : null;
+      if (el !== refNode) {
+        messagesContainer.insertBefore(el, refNode);
       } else {
         cursorNode = el.nextSibling;
       }
     });
 
     renderedOrder = sorted.map(m => m.id);
+    if (sorted.length > 0) hasInitialRendered = true;
     updateOldestCursor();
     if (searchQuery) applySearchHighlight();
 
@@ -1641,6 +1744,7 @@ export function createChatManager({
 
       let incomingNew = false;
       let incomingKind = "message";
+      let incomingClosenessFx = "";
       let changed = false;
       const creatorGameUpdates = [];
 
@@ -1678,6 +1782,8 @@ export function createChatManager({
           if (ch.type === "added" && !isFirstMsgLoad && raw.sender !== myUid) {
             incomingNew = true;
             incomingKind = getIncomingAlertKind(effectiveDec);
+            const fxMatch = resolveClosenessFxForPayload(effectiveDec);
+            if (fxMatch) incomingClosenessFx = fxMatch;
             if (effectiveDec?.walletGift) {
               walletGiftHandler?.(effectiveDec.walletGift);
             }
@@ -1713,7 +1819,8 @@ export function createChatManager({
       }
       if (incomingNew) {
         if (notes.isChatVisible() && document.visibilityState === "visible") {
-          playEmotionSound("chime");
+          playEmotionSound(incomingClosenessFx ? "love" : "chime");
+          if (incomingClosenessFx) playClosenessAnimation(incomingClosenessFx);
           markMessagesAsRead();
         } else {
           notifications.showBrowserAlert(incomingKind);
@@ -1748,7 +1855,16 @@ export function createChatManager({
       payloadObj.expiresAtMs = Date.now() + hrs * 3600 * 1000;
     }
 
-    const canQueue = Boolean(payloadObj.text && !payloadObj.imageData && !payloadObj.audioData);
+    const mediaRawLen = (payloadObj.imageData?.length || 0) + (payloadObj.audioData?.length || 0);
+    if (mediaRawLen > 0) {
+      const budget = pickMediaUploadBudget(mediaRawLen);
+      if (!budget.ok) {
+        showInlineChatNotice("⚠️ File bohat badi hai — chhoti photo ya chhota voice note bhejein!");
+        return null;
+      }
+    }
+
+    const canQueue = Boolean(!payloadObj.imageData && !payloadObj.audioData && !payloadObj.isCallLog);
     try {
       if (canQueue && typeof navigator !== "undefined" && !navigator.onLine) {
         throw new Error("Offline");
@@ -1786,6 +1902,8 @@ export function createChatManager({
         writeJson(PENDING_QUEUE_KEY, queue);
         loadPendingIntoMap();
         renderAllMessages(true);
+      } else if (mediaRawLen > 0) {
+        showInlineChatNotice("⚠️ Internet kamzor hai — photo/voice bhej nahi saki, dobara try karein.");
       }
       return null;
     }
@@ -1815,6 +1933,7 @@ export function createChatManager({
     messageInput.style.height = "auto";
     closeMediaBar();
     playEmotionSound("chime");
+    spawnBurstParticles(document.getElementById("send-btn"), ["💖", "✨", "💕"]);
     clearTimeout(typingTimeout);
     isTyping = false;
     const user = getAuth()?.currentUser;
@@ -2300,21 +2419,38 @@ export function createChatManager({
     if (!file) return;
     const img = new Image();
     const url = URL.createObjectURL(file);
-    img.onload = async () => {
-      const max = 820;
-      let w = img.width;
-      let h = img.height;
-      if (w > max || h > max) {
-        const r = Math.min(max / w, max / h);
-        w = Math.round(w * r);
-        h = Math.round(h * r);
-      }
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      c.getContext("2d").drawImage(img, 0, 0, w, h);
-      const dataUrl = c.toDataURL("image/jpeg", 0.72);
+    img.onerror = () => {
       URL.revokeObjectURL(url);
+      showInlineChatNotice("⚠️ Yeh image open nahi ho saki — doosri photo try karein.");
+    };
+    img.onload = async () => {
+      let dataUrl = "";
+      const steps = [
+        [820, 0.72],
+        [700, 0.56],
+        [580, 0.44],
+        [460, 0.35]
+      ];
+      for (const [maxSide, quality] of steps) {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxSide || h > maxSide) {
+          const r = Math.min(maxSide / w, maxSide / h);
+          w = Math.max(1, Math.round(w * r));
+          h = Math.max(1, Math.round(h * r));
+        }
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        dataUrl = c.toDataURL("image/jpeg", quality);
+        if (pickMediaUploadBudget(dataUrl.length).ok) break;
+      }
+      URL.revokeObjectURL(url);
+      if (!pickMediaUploadBudget(dataUrl.length).ok) {
+        showInlineChatNotice("⚠️ Photo compress hone ke baad bhi bohat badi hai.");
+        return;
+      }
       const isVO = Boolean(viewOnceCheck?.checked);
       const isTB = !isVO && Boolean(teaseBlurCheck?.checked);
       if (viewOnceCheck) viewOnceCheck.checked = false;
@@ -2359,12 +2495,26 @@ export function createChatManager({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1
+        }
+      });
       recChunks = [];
       recSec = 0;
       recCanceled = false;
       const mimeType = pickSupportedAudioMime();
-      mediaRec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      try {
+        const opts = mimeType
+          ? { mimeType, audioBitsPerSecond: 24000 }
+          : { audioBitsPerSecond: 24000 };
+        mediaRec = new MediaRecorder(stream, opts);
+      } catch {
+        mediaRec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
       mediaRec.ondataavailable = e => {
         if (e.data.size > 0) recChunks.push(e.data);
       };
@@ -2381,7 +2531,12 @@ export function createChatManager({
         const blob = new Blob(recChunks, { type: mediaRec.mimeType || mimeType || "audio/webm" });
         const reader = new FileReader();
         reader.onloadend = async () => {
-          await sendEncryptedMessage({ audioData: reader.result, duration: recSec, viewOnce: isVO });
+          const resStr = typeof reader.result === "string" ? reader.result : "";
+          if (!pickMediaUploadBudget(resStr.length).ok) {
+            showInlineChatNotice("⚠️ Voice note size limit se zyada hai — thoda chhota record karein.");
+            return;
+          }
+          await sendEncryptedMessage({ audioData: resStr, duration: recSec, viewOnce: isVO });
         };
         reader.readAsDataURL(blob);
       };
@@ -2395,7 +2550,9 @@ export function createChatManager({
         document.getElementById("rec-timer").innerText = `🔴 ${recSec}s / 20s`;
         if (recSec >= 20 && mediaRec.state === "recording") mediaRec.stop();
       }, 1000);
-    } catch {}
+    } catch {
+      showInlineChatNotice("⚠️ Mic permission nahi mili — browser settings mein allow karein.");
+    }
   });
 
   document.getElementById("rec-cancel-btn").addEventListener("click", () => {
@@ -2427,11 +2584,85 @@ export function createChatManager({
     giftGrid.appendChild(b);
   });
   document.getElementById("gift-btn").addEventListener("click", () => {
+    closeMediaBar();
+    document.getElementById("gift-modal").style.display = "flex";
+  });
+  document.getElementById("codeword-card-btn")?.addEventListener("click", () => {
+    closeMediaBar();
     document.getElementById("gift-modal").style.display = "flex";
   });
   document.getElementById("close-gift-btn").addEventListener("click", () => {
     document.getElementById("gift-modal").style.display = "none";
   });
+
+  // Cute Codeword Cards & Long-Distance Closeness FX studio inside Gift Modal
+  let selectedCodewordPreset = CODEWORD_CARD_PRESETS[0]?.key || "chocolate";
+  let codewordVeilEnabled = false;
+  const cwPresetGrid = document.getElementById("codeword-preset-grid");
+  const cwVeilBtn = document.getElementById("codeword-veil-btn");
+  const cwNoteInput = document.getElementById("codeword-note-input");
+  const cwSendBtn = document.getElementById("send-codeword-card-btn");
+  const closenessGrid = document.getElementById("closeness-fx-grid");
+
+  if (cwPresetGrid) {
+    cwPresetGrid.replaceChildren();
+    CODEWORD_CARD_PRESETS.forEach(p => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "codeword-preset-chip" + (p.key === selectedCodewordPreset ? " active" : "");
+      btn.innerHTML = `<span class="cw-chip-art">${buildCodewordArtworkSvg(p.variant)}</span><span class="cw-chip-lbl">${escapeHtml(p.emoji)} ${escapeHtml(p.title.replace(" Card", ""))}</span>`;
+      btn.onclick = () => {
+        selectedCodewordPreset = p.key;
+        cwPresetGrid.querySelectorAll(".codeword-preset-chip").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        if (cwNoteInput && !cwNoteInput.value.trim()) {
+          cwNoteInput.placeholder = p.defaultNote;
+        }
+      };
+      cwPresetGrid.appendChild(btn);
+    });
+  }
+
+  cwVeilBtn?.addEventListener("click", () => {
+    codewordVeilEnabled = !codewordVeilEnabled;
+    cwVeilBtn.classList.toggle("active", codewordVeilEnabled);
+    cwVeilBtn.setAttribute("aria-pressed", String(codewordVeilEnabled));
+    cwVeilBtn.innerText = codewordVeilEnabled ? "🫣 Silk Veil: On" : "🫣 Silk Veil: Off";
+  });
+
+  cwSendBtn?.addEventListener("click", async () => {
+    const customNote = (cwNoteInput?.value || "").trim();
+    const card = buildCodewordCardPayload({
+      presetKey: selectedCodewordPreset,
+      note: customNote,
+      veil: codewordVeilEnabled
+    });
+    if (cwNoteInput) cwNoteInput.value = "";
+    document.getElementById("gift-modal").style.display = "none";
+    playEmotionSound("love");
+    playClosenessAnimation(card.fx, card.tagline);
+    await sendEncryptedMessage({ codewordCard: card, closenessFx: card.fx }, "letter");
+  });
+
+  if (closenessGrid) {
+    closenessGrid.replaceChildren();
+    CLOSENESS_FX_MODES.forEach(fx => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "mood-item";
+      b.innerText = `${fx.icon} ${fx.label}`;
+      b.onclick = async () => {
+        document.getElementById("gift-modal").style.display = "none";
+        playEmotionSound("love");
+        playClosenessAnimation(fx.key, fx.caption);
+        await sendEncryptedMessage({
+          carePing: { emoji: fx.icon, label: fx.label, sub: fx.caption },
+          closenessFx: fx.key
+        }, "ping");
+      };
+      closenessGrid.appendChild(b);
+    });
+  }
 
   function stopTransientMedia() {
     if (mediaRec && mediaRec.state === "recording") {
@@ -2458,6 +2689,7 @@ export function createChatManager({
     appliedRemoteGameKeys.clear();
     notifiedUpdateKeys.clear();
     renderAllMessages(false);
+    hasInitialRendered = false;
     setPinnedBarState(null);
     isTyping = false;
   }
