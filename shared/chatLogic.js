@@ -40,6 +40,7 @@ export function getBubblePreviewText(dec) {
   if (dec.questionCard) return `🃏 ${dec.questionCard.question || "Dil Ki Baat"}`;
   if (dec.ritualCard) return `${dec.ritualCard.mode === "night" ? "🌙 Goodnight Ritual" : "☀️ Morning Ritual"}: ${dec.ritualCard.prompt || "Daily Ritual"}`;
   if (dec.periodCard) return `🌸 Period Care: ${dec.periodCard.title || "Comfort Care"}`;
+  if (dec.symbolicCard) return `${dec.symbolicCard.icon || "🍯"} ${dec.symbolicCard.title || "Interactive Chocolate & Honey Scene"}`;
   if (dec.codewordCard) return `${dec.codewordCard.emoji || "🍫"} ${dec.codewordCard.title || "Secret Codeword Card"}`;
   if (dec.gameData) return `🎮 ${dec.gameData.title || dec.gameData.kind || "Couple Game"}`;
   if (dec.vibeCard) return `✨ ${dec.vibeCard.headline || "Daily Vibe Summary"}`;
@@ -86,6 +87,7 @@ export function buildMessageSignature(m) {
     hasImg: Boolean(dec.imageData),
     hasAud: Boolean(dec.audioData),
     gift: dec.giftData?.label || "",
+    sym: dec.symbolicCard ? `${dec.symbolicCard.sceneId}|${dec.symbolicCard.veil ? 1 : 0}|${dec.symbolicCard.caption || ""}` : "",
     cw: dec.codewordCard ? `${dec.codewordCard.key}|${dec.codewordCard.veil ? 1 : 0}|${dec.codewordCard.note || ""}` : "",
     cfx: dec.closenessFx || "",
     wg: dec.walletGift?.giftId || "",
@@ -107,7 +109,7 @@ export function buildMessageSignature(m) {
 export function getIncomingAlertKind(dec) {
   if (!dec || typeof dec !== "object") return "message";
   if (dec.carePing || dec.closenessFx) return "ping";
-  if (dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard || dec.gameData || dec.walletGift || dec.capsuleData || dec.songCard) return "letter";
+  if (dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard || dec.symbolicCard || dec.gameData || dec.walletGift || dec.capsuleData || dec.songCard) return "letter";
   return "message";
 }
 
@@ -416,4 +418,55 @@ export function mergeCustomDeckSync(localStore = {}, remoteStore = {}, maxItems 
   }
   return base;
 }
+
+export function mergeBufferedMessageReactions({
+  rawReactions = null,
+  rawLegacyReaction = "",
+  prevReactions = null,
+  bufferedEntries = {}
+} = {}) {
+  const next = {};
+  const addObj = obj => {
+    if (!obj || typeof obj !== "object") return;
+    for (const [uid, val] of Object.entries(obj)) {
+      if (uid && uid !== "_legacy" && typeof val === "string" && val.trim()) {
+        next[uid] = val.trim();
+      }
+    }
+  };
+
+  addObj(prevReactions);
+  addObj(rawReactions);
+
+  if (Array.isArray(bufferedEntries)) {
+    for (const entry of bufferedEntries) {
+      const uid = entry && (entry.actorUid || entry.uid);
+      if (!uid || typeof entry !== "object") continue;
+      if (entry.emoji && typeof entry.emoji === "string" && entry.emoji.trim()) {
+        next[uid] = entry.emoji.trim();
+      } else {
+        delete next[uid];
+      }
+    }
+  } else if (bufferedEntries && typeof bufferedEntries === "object") {
+    for (const [uid, entry] of Object.entries(bufferedEntries)) {
+      if (!uid || !entry || typeof entry !== "object") continue;
+      if (entry.emoji && typeof entry.emoji === "string" && entry.emoji.trim()) {
+        next[uid] = entry.emoji.trim();
+      } else {
+        delete next[uid];
+      }
+    }
+  }
+
+  const hasMap = Object.keys(next).length > 0;
+  const summary = hasMap
+    ? getDisplayReactionsList(next).join(" ")
+    : String(rawLegacyReaction || "").trim();
+  return {
+    reactions: hasMap ? next : null,
+    reaction: summary
+  };
+}
+
 

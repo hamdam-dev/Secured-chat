@@ -7,6 +7,7 @@ import {
   getIncomingAlertKind,
   mergeMessageReactions,
   getDisplayReactionsList,
+  mergeBufferedMessageReactions,
   getPayloadUpdatedAtMs,
   shouldApplyGameSync,
   upsertGameSyncEntry,
@@ -28,9 +29,24 @@ import {
   CLOSENESS_FX_MODES,
   CODEWORD_CARD_PRESETS,
   buildCodewordCardPayload,
+  SYMBOLIC_INTERACTIVE_SCENES,
+  createSymbolicSyncId,
+  buildSymbolicCardPayload,
+  normalizeChocolateLiveSyncPayload,
+  shouldApplyChocolateLiveSync,
+  detectIntimateFxFromText,
   resolveClosenessFxForPayload
 } from "../shared/featuresLogic.js";
-import { buildCodewordArtworkSvg, playClosenessAnimation, spawnBurstParticles } from "./closenessFx.js";
+import {
+  buildCodewordArtworkSvg,
+  buildSymbolicSceneSvg,
+  mountInteractiveSymbolicScene,
+  openInteractiveLiveStage,
+  closeInteractiveLiveStage,
+  applyRemoteChocolateLiveSync,
+  playClosenessAnimation,
+  spawnBurstParticles
+} from "./closenessFx.js";
 
 const MSG_CACHE_KEY = "sc_msg_cache_v1";
 const DELETED_LOCAL_KEY = "sc_deleted_local_v1";
@@ -84,6 +100,8 @@ export function createChatManager({
   const expandMediaBtn = document.getElementById("expand-media-btn");
   const quickRepliesBar = document.getElementById("quick-replies-bar");
   const quickRepliesBtn = document.getElementById("quick-replies-btn");
+  const quickChocBar = document.getElementById("quick-chocolate-bar");
+  const codewordCardBtn = document.getElementById("codeword-card-btn");
   const emojiPicker = document.getElementById("emoji-picker");
   const epSearchInput = document.getElementById("ep-search-input");
   const epTabs = document.getElementById("ep-tabs");
@@ -114,11 +132,13 @@ export function createChatManager({
   let isPinReactMode = false;
   let lastRemoteReactAt = Number(localStorage.getItem(LAST_REMOTE_REACT_AT_KEY) || 0);
   const appliedRemoteReactKeys = new Set();
+  const pendingReactionSyncs = new Map();
   let lastRemoteGameAt = Number(localStorage.getItem(LAST_REMOTE_GAME_AT_KEY) || 0);
   const appliedRemoteGameKeys = new Set();
   const pendingGameSyncs = new Map();
   const notifiedUpdateKeys = new Set();
   let selectedIds = new Set();
+  let lastChocolateSyncTs = 0;
   let activeAudioEl = null;
   let activeAudioBtn = null;
   let pendingDeleteIds = [];
@@ -382,15 +402,28 @@ export function createChatManager({
     updateSelectionBar();
   }
 
+  function recordBufferedReaction(msgId, actorUid, emoji, atMs = Date.now()) {
+    if (!msgId || !actorUid) return false;
+    const perMsg = pendingReactionSyncs.get(msgId) || {};
+    const prev = perMsg[actorUid];
+    const nextAt = Number(atMs || Date.now());
+    if (prev && Number(prev.at || 0) > nextAt) return false;
+    perMsg[actorUid] = { emoji: String(emoji || "").trim(), at: nextAt };
+    pendingReactionSyncs.set(msgId, perMsg);
+    return true;
+  }
+
   async function applyReaction(msgId, emoji) {
     if (!msgId) return;
     const m = messagesMap.get(msgId);
     const actorUid = myUid || getAuth()?.currentUser?.uid || "me";
     const merged = mergeMessageReactions(m?.reactions || {}, m?.reaction || "", actorUid, emoji);
     const myEmoji = merged.reactions[actorUid] || "";
+    const nowTs = Date.now();
+    recordBufferedReaction(msgId, actorUid, myEmoji, nowTs);
 
     if (m) {
-      m.reactions = merged.reactions;
+      m.reactions = Object.keys(merged.reactions).length ? merged.reactions : null;
       m.reaction = merged.reaction;
       renderAllMessages(false, true);
       saveMsgCache();
@@ -398,8 +431,11 @@ export function createChatManager({
     if (myEmoji) {
       const rec = addRecentEmoji(readJson(RECENT_REACTS_KEY, []), myEmoji, 12);
       writeJson(RECENT_REACTS_KEY, rec);
+      playEmotionSound("kiss");
       const bubbleEl = renderedElements.get(msgId)?.el;
       if (bubbleEl) spawnBurstParticles(bubbleEl, [myEmoji, "💖", "✨"]);
+    } else {
+      playEmotionSound("chime");
     }
 
     const user = getAuth()?.currentUser;
@@ -415,11 +451,11 @@ export function createChatManager({
 
       // Channel 2: Reliable user-owned status fallback sync so partner ALWAYS sees reaction even if rules block cross-user message update
       if (user) {
-        const entry = { msgId, emoji: myEmoji, by: user.uid, at: Date.now() };
+        const entry = { msgId, emoji: myEmoji, by: user.uid, at: nowTs };
         const prevLog = readJson(REACT_SYNC_LOG_KEY, []).filter(
           x => !(x.msgId === msgId && x.by === user.uid)
         );
-        const nextLog = [...prevLog, entry].slice(-15);
+        const nextLog = [...prevLog, entry].slice(-25);
         writeJson(REACT_SYNC_LOG_KEY, nextLog);
         setDoc(
           doc(db, "status", user.uid),
@@ -438,21 +474,27 @@ export function createChatManager({
     for (const item of syncItems) {
       if (!item || !item.msgId) continue;
       const actor = item.by || partnerUid;
-      if (!actor || actor === myUid) continue;
+      if (!actor) continue;
+      if (actor === myUid && !isInitial) continue;
       const key = `${item.msgId}|${actor}|${item.at || 0}|${item.emoji || ""}`;
       if (appliedRemoteReactKeys.has(key)) continue;
       appliedRemoteReactKeys.add(key);
 
+      recordBufferedReaction(item.msgId, actor, item.emoji || "", item.at || Date.now());
+
       const m = messagesMap.get(item.msgId);
       if (m) {
-        const nextMap = { ...(m.reactions && typeof m.reactions === "object" ? m.reactions : {}) };
-        if (item.emoji) nextMap[actor] = item.emoji;
-        else delete nextMap[actor];
-        m.reactions = nextMap;
-        m.reaction = getDisplayReactionsList(nextMap).join(" ");
+        const merged = mergeBufferedMessageReactions({
+          rawReactions: m.reactions,
+          rawLegacyReaction: m.reaction || "",
+          prevReactions: m.reactions,
+          bufferedEntries: pendingReactionSyncs.get(item.msgId) || {}
+        });
+        m.reactions = merged.reactions;
+        m.reaction = merged.reaction;
         changed = true;
       }
-      if (!isInitial && item.at && item.at > lastRemoteReactAt && item.emoji) {
+      if (!isInitial && actor !== myUid && item.at && item.at > lastRemoteReactAt && item.emoji) {
         newestNewEmojiAt = Math.max(newestNewEmojiAt, item.at);
       }
     }
@@ -512,10 +554,19 @@ export function createChatManager({
 
     const rect = bubbleEl.getBoundingClientRect();
     reactionPopup.style.display = "flex";
-    const popupH = reactionPopup.offsetHeight || 96;
-    const clampedTop = Math.min(window.innerHeight - popupH - 18, Math.max(66, rect.top - popupH - 8));
+    const popupH = reactionPopup.offsetHeight || 104;
+    const popupW = reactionPopup.offsetWidth || Math.min(window.innerWidth * 0.92, 390);
+    const spaceAbove = rect.top - 72;
+    const targetTop = spaceAbove >= popupH
+      ? rect.top - popupH - 8
+      : Math.min(window.innerHeight - popupH - 18, rect.bottom + 8);
+    const clampedTop = Math.max(66, Math.min(window.innerHeight - popupH - 16, targetTop));
+    const centerLeft = Math.max(
+      12 + popupW / 2,
+      Math.min(window.innerWidth - 12 - popupW / 2, rect.left + rect.width / 2)
+    );
     reactionPopup.style.top = clampedTop + "px";
-    reactionPopup.style.left = "50%";
+    reactionPopup.style.left = centerLeft + "px";
     reactionPopup.style.transform = "translateX(-50%)";
   }
 
@@ -1083,6 +1134,68 @@ export function createChatManager({
       pCard.className = "period-card-msg";
       pCard.innerHTML = `<div class="game-card-head">${escapeHtml(pc.emoji || "🌸")} ${escapeHtml(pc.title || "Period Comfort Care")}</div><div class="game-card-sub">${escapeHtml(pc.note || "Aaj sirf pyar aur aaram ❤️")}</div>`;
       div.appendChild(pCard);
+    } else if (dec.symbolicCard) {
+      allowDoubleTapReact = true;
+      const sym = dec.symbolicCard;
+      const cardSyncId = String(sym.syncId || m.id || "");
+      const sBox = document.createElement("div");
+      sBox.className = `symbolic-card-msg${sym.veil ? " sym-veiled" : ""}`;
+      let revealed = !sym.veil;
+      sBox.innerHTML = `
+        <div class="sym-card-head">${escapeHtml(sym.icon || "🍫🍯")} ${escapeHtml(sym.title || "Chocolate & Honey Scene")}</div>
+        <div class="sym-card-sub">${escapeHtml(sym.subtitle || "")}</div>
+        <div class="sym-card-interactive-mount"></div>
+        <div class="sym-card-caption">${escapeHtml(sym.caption || "")}</div>
+        ${sym.veil ? `<div class="cw-veil-overlay sym-veil-overlay"><span>🫣 Tap to Reveal Warmth</span></div>` : ""}
+      `;
+      const mountEl = sBox.querySelector(".sym-card-interactive-mount");
+      mountInteractiveSymbolicScene(mountEl, {
+        sceneId: sym.sceneId || "choc_honey_dip",
+        syncId: cardSyncId,
+        initialProgress: 0.25,
+        autoPlay: revealed,
+        onSyncEmit: emitChocolateLiveSync,
+        onPeak: () => playEmotionSound("love"),
+        onStageClick: (scene, curProgress) => {
+          playEmotionSound("love");
+          openInteractiveLiveStage({
+            sceneId: scene.id,
+            syncId: cardSyncId,
+            caption: sym.caption || scene.defaultCaption,
+            initialProgress: curProgress,
+            autoPlay: false,
+            onSyncEmit: emitChocolateLiveSync,
+            onWarmBack: async ({ scene: s }) => sendWarmthBackForScene(s),
+            onPeak: () => playEmotionSound("love")
+          });
+        }
+      });
+
+      const warmBtn = document.createElement("button");
+      warmBtn.type = "button";
+      warmBtn.className = "game-mini-btn sym-warm-back-btn";
+      warmBtn.innerText = "💓 Send Warmth Back";
+      warmBtn.onclick = async e => {
+        e.stopPropagation();
+        await sendWarmthBackForScene(sym);
+      };
+      sBox.appendChild(warmBtn);
+
+      if (sym.veil) {
+        const veilOverlay = sBox.querySelector(".sym-veil-overlay");
+        veilOverlay?.addEventListener("click", e => {
+          if (selectedIds.size > 0) return;
+          e.stopPropagation();
+          if (revealed) return;
+          revealed = true;
+          sBox.classList.remove("sym-veiled");
+          sBox.classList.add("cw-unveiled");
+          veilOverlay.remove();
+          playEmotionSound("gift");
+          spawnBurstParticles(sBox, [Array.from(sym.icon || "🍯")[0] || "🍯", "✨", "💖"]);
+        });
+      }
+      div.appendChild(sBox);
     } else if (dec.codewordCard) {
       allowDoubleTapReact = true;
       const cw = dec.codewordCard;
@@ -1101,7 +1214,7 @@ export function createChatManager({
       const feelBtn = document.createElement("button");
       feelBtn.type = "button";
       feelBtn.className = "game-mini-btn active";
-      feelBtn.innerText = "✨ Feel Animation";
+      feelBtn.innerText = "✨ Feel FX";
       feelBtn.onclick = e => {
         e.stopPropagation();
         playEmotionSound("love");
@@ -1467,16 +1580,30 @@ export function createChatManager({
     const reactionDisplayList = getDisplayReactionsList(m.reactions, m.reaction);
     if (reactionDisplayList.length) {
       div.classList.add("has-reaction");
-      const rPill = document.createElement("span");
+      const rPill = document.createElement("button");
+      rPill.type = "button";
       rPill.className = "msg-reaction-pill";
       rPill.innerText = reactionDisplayList.join(" ");
-      rPill.title = "Tap to open reactions";
+      rPill.setAttribute("aria-label", `Message reactions: ${reactionDisplayList.join(" ")}. Tap to edit reaction`);
+      rPill.title = "Tap to react or change";
       rPill.onclick = e => {
         e.stopPropagation();
         openMsgActionPopup(div, m.id);
       };
       div.appendChild(rPill);
     }
+
+    const quickReactTrigger = document.createElement("button");
+    quickReactTrigger.type = "button";
+    quickReactTrigger.className = "msg-quick-react-btn";
+    quickReactTrigger.innerText = "☺";
+    quickReactTrigger.setAttribute("aria-label", "React or message options");
+    quickReactTrigger.title = "React / Options";
+    quickReactTrigger.onclick = e => {
+      e.stopPropagation();
+      openMsgActionPopup(div, m.id);
+    };
+    div.appendChild(quickReactTrigger);
 
     let sx = 0;
     let pressTimer = null;
@@ -1657,17 +1784,19 @@ export function createChatManager({
         const prevAt = getPayloadUpdatedAtMs(prevLocal?.decrypted);
         if (prevLocal && effAt && effAt <= prevAt) return;
 
-        const mergedReactions = raw.reactions || prevLocal?.reactions || null;
-        const reactionSummary = mergedReactions
-          ? getDisplayReactionsList(mergedReactions, raw.reaction || "").join(" ")
-          : (raw.reaction || prevLocal?.reaction || "");
+        const reactMerged = mergeBufferedMessageReactions({
+          rawReactions: raw.reactions,
+          rawLegacyReaction: raw.reaction || "",
+          prevReactions: prevLocal?.reactions || null,
+          bufferedEntries: pendingReactionSyncs.get(msgId) || {}
+        });
         const nextMsg = {
           id: msgId,
           sender: raw.sender,
           createdAtSec: raw.createdAt?.seconds || prevLocal?.createdAtSec || Math.floor(Date.now() / 1000),
           createdAtNs: raw.createdAt?.nanoseconds || prevLocal?.createdAtNs || 0,
-          reaction: reactionSummary,
-          reactions: mergedReactions,
+          reaction: reactMerged.reaction,
+          reactions: reactMerged.reactions,
           decrypted: effectiveDec
         };
         messagesMap.set(msgId, nextMsg);
@@ -1764,17 +1893,19 @@ export function createChatManager({
             pendingGameSyncs.set(ch.doc.id, { at: msgAt, by: raw.sender, decrypted: dec });
           }
 
-          const mergedReactions = raw.reactions || prevLocal?.reactions || null;
-          const reactionSummary = mergedReactions
-            ? getDisplayReactionsList(mergedReactions, raw.reaction || "").join(" ")
-            : (raw.reaction || prevLocal?.reaction || "");
+          const reactMerged = mergeBufferedMessageReactions({
+            rawReactions: raw.reactions,
+            rawLegacyReaction: raw.reaction || "",
+            prevReactions: prevLocal?.reactions || null,
+            bufferedEntries: pendingReactionSyncs.get(ch.doc.id) || {}
+          });
           const nextMsg = {
             id: ch.doc.id,
             sender: raw.sender,
             createdAtSec: raw.createdAt?.seconds || Math.floor(Date.now() / 1000),
             createdAtNs: raw.createdAt?.nanoseconds || 0,
-            reaction: reactionSummary,
-            reactions: mergedReactions,
+            reaction: reactMerged.reaction,
+            reactions: reactMerged.reactions,
             decrypted: effectiveDec
           };
           messagesMap.set(ch.doc.id, nextMsg);
@@ -1909,6 +2040,65 @@ export function createChatManager({
     }
   }
 
+  function closeQuickChocolateBar() {
+    if (quickChocBar) quickChocBar.style.display = "none";
+    codewordCardBtn?.classList.remove("active");
+  }
+
+  function emitChocolateLiveSync(packet = {}) {
+    const user = getAuth()?.currentUser;
+    const db = getDb();
+    const uid = user?.uid || myUid;
+    if (!user || !db || !uid || !packet.syncId) return;
+    const chocolateLiveSync = {
+      syncId: String(packet.syncId),
+      sceneId: String(packet.sceneId || "choc_honey_dip"),
+      progress: Number(packet.progress ?? 0),
+      holding: Boolean(packet.holding),
+      stageOpen: Boolean(packet.stageOpen),
+      isPeak: Boolean(packet.isPeak),
+      actorUid: uid,
+      ts: Date.now()
+    };
+    setDoc(doc(db, "status", uid), { chocolateLiveSync }, { merge: true }).catch(() => {});
+  }
+
+  async function sendWarmthBackForScene(scene) {
+    if (!scene) return;
+    const sceneId = scene.sceneId || scene.id || "choc_honey_dip";
+    const fx = scene.fx || "honey_drip";
+    playEmotionSound("love");
+    playClosenessAnimation(fx, scene.peakLabel || "Dil ko bilkul paas mehsoos hua 💛", {
+      symbolicSceneId: sceneId
+    });
+    await sendEncryptedMessage({
+      carePing: {
+        emoji: Array.from(scene.icon || "🍯")[0] || "🍯",
+        label: `${scene.title || "Pyara Moment"} Felt!`,
+        sub: "Tumhara pyar bilkul dil ke paas mehsoos hua 💛✨"
+      },
+      closenessFx: fx
+    }, "ping");
+  }
+
+  function applyRemoteChocolateSync(rawPacket, actorUid, isFirstLoad = false) {
+    const packet = normalizeChocolateLiveSyncPayload(rawPacket, actorUid);
+    if (!packet) return;
+    if (isFirstLoad) {
+      if (packet.ts > lastChocolateSyncTs) lastChocolateSyncTs = packet.ts;
+      return;
+    }
+    const activeUid = getAuth()?.currentUser?.uid || myUid || "";
+    if (!shouldApplyChocolateLiveSync(packet, activeUid, lastChocolateSyncTs, Date.now())) return;
+    lastChocolateSyncTs = packet.ts;
+    applyRemoteChocolateLiveSync(packet, {
+      onSyncEmit: emitChocolateLiveSync,
+      onWarmBack: async ({ scene }) => sendWarmthBackForScene(scene),
+      onPeak: () => playEmotionSound("love"),
+      canAutoOpenStage: Boolean(notes?.isChatVisible?.())
+    });
+  }
+
   function closeMediaBar() {
     mediaBar?.classList.remove("mobile-open");
     expandMediaBtn?.classList.remove("active");
@@ -1918,9 +2108,12 @@ export function createChatManager({
     e?.stopPropagation?.();
     const isOpen = mediaBar?.classList.toggle("mobile-open");
     expandMediaBtn?.classList.toggle("active", Boolean(isOpen));
-    if (isOpen && quickRepliesBar) {
-      quickRepliesBar.style.display = "none";
-      quickRepliesBtn?.classList.remove("active");
+    if (isOpen) {
+      if (quickRepliesBar) {
+        quickRepliesBar.style.display = "none";
+        quickRepliesBtn?.classList.remove("active");
+      }
+      closeQuickChocolateBar();
     }
   }
 
@@ -1934,6 +2127,10 @@ export function createChatManager({
     closeMediaBar();
     playEmotionSound("chime");
     spawnBurstParticles(document.getElementById("send-btn"), ["💖", "✨", "💕"]);
+    const textFx = detectIntimateFxFromText(txt);
+    if (textFx) {
+      playClosenessAnimation(textFx);
+    }
     clearTimeout(typingTimeout);
     isTyping = false;
     const user = getAuth()?.currentUser;
@@ -2101,13 +2298,20 @@ export function createChatManager({
       );
       decrypted.forEach(({ d, raw, dec }) => {
         if (!isMessageExpired(dec)) {
+          const prevLocal = messagesMap.get(d.id);
+          const reactMerged = mergeBufferedMessageReactions({
+            rawReactions: raw.reactions,
+            rawLegacyReaction: raw.reaction || "",
+            prevReactions: prevLocal?.reactions || null,
+            bufferedEntries: pendingReactionSyncs.get(d.id) || {}
+          });
           messagesMap.set(d.id, {
             id: d.id,
             sender: raw.sender,
             createdAtSec: raw.createdAt?.seconds || 0,
             createdAtNs: raw.createdAt?.nanoseconds || 0,
-            reaction: raw.reaction || "",
-            reactions: raw.reactions || null,
+            reaction: reactMerged.reaction,
+            reactions: reactMerged.reactions,
             decrypted: dec
           });
         }
@@ -2315,6 +2519,7 @@ export function createChatManager({
     const opening = quickRepliesBar.style.display === "none" || !quickRepliesBar.style.display;
     quickRepliesBar.style.display = opening ? "flex" : "none";
     quickRepliesBtn.classList.toggle("active", opening);
+    if (opening) closeQuickChocolateBar();
     closeMediaBar();
   });
 
@@ -2579,23 +2784,208 @@ export function createChatManager({
       document.getElementById("gift-note-input").value = "";
       document.getElementById("gift-modal").style.display = "none";
       playEmotionSound("gift");
-      await sendEncryptedMessage({ giftData: { emoji: g.emoji, label: g.label, note } });
+      const giftPayload = { giftData: { emoji: g.emoji, label: g.label, note } };
+      const giftFx = resolveClosenessFxForPayload(giftPayload);
+      if (giftFx) playClosenessAnimation(giftFx, g.label);
+      await sendEncryptedMessage(giftPayload);
     };
     giftGrid.appendChild(b);
   });
   document.getElementById("gift-btn").addEventListener("click", () => {
     closeMediaBar();
-    document.getElementById("gift-modal").style.display = "flex";
-  });
-  document.getElementById("codeword-card-btn")?.addEventListener("click", () => {
-    closeMediaBar();
+    closeQuickChocolateBar();
     document.getElementById("gift-modal").style.display = "flex";
   });
   document.getElementById("close-gift-btn").addEventListener("click", () => {
     document.getElementById("gift-modal").style.display = "none";
   });
 
-  // Cute Codeword Cards & Long-Distance Closeness FX studio inside Gift Modal
+  // Dedicated Quick Chocolate & Romantic Bar above Message Input
+  let activeChocTab = "chocolate";
+  let selectedSymbolicSceneId = SYMBOLIC_INTERACTIVE_SCENES[0]?.id || "choc_honey_dip";
+  let symbolicVeilEnabled = false;
+  const chocTabBtns = quickChocBar ? [...quickChocBar.querySelectorAll(".choc-tab-btn[data-choc-tab]")] : [];
+  const chocScenesPane = document.getElementById("choc-scenes-pane");
+  const chocCardsFxPane = document.getElementById("choc-cards-fx-pane");
+  const closeChocBarBtn = document.getElementById("close-choc-bar-btn");
+  const symGrid = document.getElementById("symbolic-scene-grid");
+  const symPreviewEl = document.getElementById("symbolic-studio-preview");
+  const symVeilBtn = document.getElementById("symbolic-veil-btn");
+  const symLaunchLiveBtn = document.getElementById("launch-symbolic-live-btn");
+  const symCaptionInput = document.getElementById("symbolic-caption-input");
+  const symSendBtn = document.getElementById("send-symbolic-card-btn");
+
+  const symPreviewCtrl = symPreviewEl
+    ? mountInteractiveSymbolicScene(symPreviewEl, {
+        sceneId: selectedSymbolicSceneId,
+        initialProgress: 0.3,
+        autoPlay: true,
+        isPreview: true,
+        onStageClick: (scene, curProgress) => {
+          playEmotionSound("love");
+          const cap = (symCaptionInput?.value || "").trim() || scene.defaultCaption;
+          const liveSyncId = createSymbolicSyncId();
+          closeQuickChocolateBar();
+          openInteractiveLiveStage({
+            sceneId: scene.id,
+            syncId: liveSyncId,
+            caption: cap,
+            initialProgress: curProgress,
+            autoPlay: false,
+            onSyncEmit: emitChocolateLiveSync,
+            onSendCard: async ({ sceneId, syncId }) => {
+              const card = buildSymbolicCardPayload({
+                sceneId,
+                caption: cap,
+                veil: symbolicVeilEnabled,
+                syncId
+              });
+              if (symCaptionInput) symCaptionInput.value = "";
+              playEmotionSound("love");
+              await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
+            },
+            onWarmBack: async ({ scene: s }) => sendWarmthBackForScene(s),
+            onPeak: () => playEmotionSound("love")
+          });
+        }
+      })
+    : null;
+
+  function renderSymbolicSceneChips(category = "chocolate") {
+    if (!symGrid) return;
+    const filtered = SYMBOLIC_INTERACTIVE_SCENES.filter(s => s.category === category);
+    const list = filtered.length ? filtered : SYMBOLIC_INTERACTIVE_SCENES;
+    if (!list.some(s => s.id === selectedSymbolicSceneId)) {
+      selectedSymbolicSceneId = list[0].id;
+      symPreviewCtrl?.setScene(selectedSymbolicSceneId);
+      if (symCaptionInput && !symCaptionInput.value.trim()) {
+        symCaptionInput.placeholder = list[0].defaultCaption;
+      }
+    }
+    symGrid.replaceChildren();
+    list.forEach(scene => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "symbolic-scene-chip" + (scene.id === selectedSymbolicSceneId ? " active" : "");
+      btn.innerHTML = `
+        <span class="sym-chip-art">${buildSymbolicSceneSvg(scene.id)}</span>
+        <span class="sym-chip-lbl">${escapeHtml(scene.icon)} ${escapeHtml(scene.title)}</span>
+      `;
+      btn.onclick = () => {
+        selectedSymbolicSceneId = scene.id;
+        symGrid.querySelectorAll(".symbolic-scene-chip").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        symPreviewCtrl?.setScene(scene.id);
+        if (symCaptionInput && !symCaptionInput.value.trim()) {
+          symCaptionInput.placeholder = scene.defaultCaption;
+        }
+      };
+      symGrid.appendChild(btn);
+    });
+  }
+
+  function setActiveChocTab(tab) {
+    activeChocTab = tab || "chocolate";
+    chocTabBtns.forEach(b => {
+      const isCur = b.dataset.chocTab === activeChocTab;
+      b.classList.toggle("active", isCur);
+      b.setAttribute("aria-selected", String(isCur));
+    });
+    if (activeChocTab === "cards") {
+      if (chocScenesPane) chocScenesPane.style.display = "none";
+      if (chocCardsFxPane) chocCardsFxPane.style.display = "flex";
+    } else {
+      if (chocScenesPane) chocScenesPane.style.display = "flex";
+      if (chocCardsFxPane) chocCardsFxPane.style.display = "none";
+      renderSymbolicSceneChips(activeChocTab);
+    }
+  }
+
+  renderSymbolicSceneChips("chocolate");
+
+  chocTabBtns.forEach(btn => {
+    btn.addEventListener("click", e => {
+      e.stopPropagation();
+      setActiveChocTab(btn.dataset.chocTab);
+    });
+  });
+
+  quickChocBar?.addEventListener("click", e => e.stopPropagation());
+  closeChocBarBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    closeQuickChocolateBar();
+  });
+
+  codewordCardBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    if (!quickChocBar) return;
+    const opening = quickChocBar.style.display === "none" || !quickChocBar.style.display;
+    closeMediaBar();
+    if (quickRepliesBar) {
+      quickRepliesBar.style.display = "none";
+      quickRepliesBtn?.classList.remove("active");
+    }
+    if (emojiPicker) emojiPicker.style.display = "none";
+    quickChocBar.style.display = opening ? "flex" : "none";
+    codewordCardBtn.classList.toggle("active", opening);
+    if (opening) {
+      setActiveChocTab(activeChocTab);
+    }
+  });
+
+  symVeilBtn?.addEventListener("click", () => {
+    symbolicVeilEnabled = !symbolicVeilEnabled;
+    symVeilBtn.classList.toggle("active", symbolicVeilEnabled);
+    symVeilBtn.setAttribute("aria-pressed", String(symbolicVeilEnabled));
+    symVeilBtn.innerText = symbolicVeilEnabled ? "🫣 Veil: On" : "🫣 Veil";
+  });
+
+  symLaunchLiveBtn?.addEventListener("click", () => {
+    const customCaption = (symCaptionInput?.value || "").trim();
+    const scene = SYMBOLIC_INTERACTIVE_SCENES.find(s => s.id === selectedSymbolicSceneId) || SYMBOLIC_INTERACTIVE_SCENES[0];
+    const cap = customCaption || scene.defaultCaption;
+    const liveSyncId = createSymbolicSyncId();
+    closeQuickChocolateBar();
+    playEmotionSound("love");
+    openInteractiveLiveStage({
+      sceneId: scene.id,
+      syncId: liveSyncId,
+      caption: cap,
+      initialProgress: Math.max(0.28, symPreviewCtrl?.getProgress?.() ?? 0.28),
+      autoPlay: false,
+      onSyncEmit: emitChocolateLiveSync,
+      onSendCard: async ({ sceneId, syncId }) => {
+        const card = buildSymbolicCardPayload({
+          sceneId,
+          caption: customCaption,
+          veil: symbolicVeilEnabled,
+          syncId
+        });
+        if (symCaptionInput) symCaptionInput.value = "";
+        playEmotionSound("love");
+        await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
+      },
+      onWarmBack: async ({ scene: s }) => sendWarmthBackForScene(s),
+      onPeak: () => playEmotionSound("love")
+    });
+  });
+
+  symSendBtn?.addEventListener("click", async () => {
+    const customCaption = (symCaptionInput?.value || "").trim();
+    const card = buildSymbolicCardPayload({
+      sceneId: selectedSymbolicSceneId,
+      caption: customCaption,
+      veil: symbolicVeilEnabled,
+      syncId: createSymbolicSyncId()
+    });
+    if (symCaptionInput) symCaptionInput.value = "";
+    closeQuickChocolateBar();
+    playEmotionSound("love");
+    playClosenessAnimation(card.fx, card.caption, { symbolicSceneId: card.sceneId });
+    await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
+  });
+
+  // Cute Codeword Cards & Long-Distance Closeness FX inside Quick Chocolate Bar ("Cards & FX" tab)
   let selectedCodewordPreset = CODEWORD_CARD_PRESETS[0]?.key || "chocolate";
   let codewordVeilEnabled = false;
   const cwPresetGrid = document.getElementById("codeword-preset-grid");
@@ -2627,7 +3017,7 @@ export function createChatManager({
     codewordVeilEnabled = !codewordVeilEnabled;
     cwVeilBtn.classList.toggle("active", codewordVeilEnabled);
     cwVeilBtn.setAttribute("aria-pressed", String(codewordVeilEnabled));
-    cwVeilBtn.innerText = codewordVeilEnabled ? "🫣 Silk Veil: On" : "🫣 Silk Veil: Off";
+    cwVeilBtn.innerText = codewordVeilEnabled ? "🫣 Veil: On" : "🫣 Veil: Off";
   });
 
   cwSendBtn?.addEventListener("click", async () => {
@@ -2638,10 +3028,19 @@ export function createChatManager({
       veil: codewordVeilEnabled
     });
     if (cwNoteInput) cwNoteInput.value = "";
-    document.getElementById("gift-modal").style.display = "none";
+    closeQuickChocolateBar();
     playEmotionSound("love");
     playClosenessAnimation(card.fx, card.tagline);
     await sendEncryptedMessage({ codewordCard: card, closenessFx: card.fx }, "letter");
+  });
+
+  const closenessPreviewBtn = document.getElementById("closeness-preview-toggle");
+  let closenessPreviewOnly = false;
+  closenessPreviewBtn?.addEventListener("click", () => {
+    closenessPreviewOnly = !closenessPreviewOnly;
+    closenessPreviewBtn.classList.toggle("active", closenessPreviewOnly);
+    closenessPreviewBtn.setAttribute("aria-pressed", String(closenessPreviewOnly));
+    closenessPreviewBtn.innerText = closenessPreviewOnly ? "👁️ Preview: On" : "👁️ Preview: Off";
   });
 
   if (closenessGrid) {
@@ -2652,8 +3051,12 @@ export function createChatManager({
       b.className = "mood-item";
       b.innerText = `${fx.icon} ${fx.label}`;
       b.onclick = async () => {
-        document.getElementById("gift-modal").style.display = "none";
         playEmotionSound("love");
+        if (closenessPreviewOnly) {
+          playClosenessAnimation(fx.key, fx.caption);
+          return;
+        }
+        closeQuickChocolateBar();
         playClosenessAnimation(fx.key, fx.caption);
         await sendEncryptedMessage({
           carePing: { emoji: fx.icon, label: fx.label, sub: fx.caption },
@@ -2683,7 +3086,10 @@ export function createChatManager({
       try { unsub(); } catch {}
     });
     liveGameDocUnsubs.clear();
+    closeInteractiveLiveStage();
+    closeQuickChocolateBar();
     myUid = null;
+    lastChocolateSyncTs = 0;
     messagesMap.clear();
     pendingGameSyncs.clear();
     appliedRemoteGameKeys.clear();
@@ -2726,6 +3132,7 @@ export function createChatManager({
     jumpToMessage,
     applyRemoteReactionSyncs,
     applyRemoteGameSyncs,
+    applyRemoteChocolateSync,
     loadMsgCache,
     startMessagesListener,
     markMessagesAsRead,
@@ -2744,6 +3151,7 @@ export function createChatManager({
       messageInput.style.height = "auto";
       messageInput.style.height = Math.min(messageInput.scrollHeight, 100) + "px";
       closeMediaBar();
+      closeQuickChocolateBar();
       messageInput.focus();
     },
     getSelectedCount() { return selectedIds.size; },

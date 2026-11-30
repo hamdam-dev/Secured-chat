@@ -6,7 +6,7 @@ import {
   doc, setDoc, getDocs, deleteDoc, updateDoc, where, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
-import { playEmotionSound } from "./crypto.js";
+import { playEmotionSound, playMoodSound } from "./crypto.js";
 import { createNotesManager } from "./notes.js";
 import { createNotificationManager } from "./notifications.js";
 import { createChatManager } from "./chat.js";
@@ -20,10 +20,16 @@ import { playClosenessAnimation } from "./closenessFx.js";
 import {
   NIGHT_DESIRES,
   LUXURY_THEMES,
+  MOOD_DEFS,
+  MOOD_SOUND_SPECS,
   PERIOD_SYMPTOMS,
   PERIOD_CARE_PACKAGES,
+  ROMANTIC_WALLPAPER_ITEMS,
   calculatePeriodPhase,
-  resolveNightMoodKey
+  resolveNightMoodKey,
+  resolveMoodThemeTokens,
+  normalizeAtmosphereSyncPayload,
+  shouldApplyAtmosphereSync
 } from "../shared/featuresLogic.js";
 
 const THEME_KEY = "sc_dark_mode_v1";
@@ -31,6 +37,7 @@ const LUXURY_THEME_KEY = "sc_luxury_theme_v1";
 const MY_MOOD_KEY = "sc_my_mood_v1";
 const MY_ACT_KEY = "sc_my_act_v1";
 const MY_DESIRE_KEY = "sc_my_desire_v1";
+const MOOD_LIVE_SYNC_KEY = "sc_mood_live_sync_v1";
 const PERIOD_CFG_KEY = "sc_period_care_v1";
 const CHAT_TITLE_KEY = "sc_chat_title_v1";
 const CUSTOM_DP_KEY = "sc_custom_dp_v1";
@@ -70,30 +77,13 @@ const fsOps = {
   serverTimestamp, doc, setDoc, getDocs, deleteDoc, updateDoc, where, Timestamp
 };
 
-const MOODS = [
-  { key: "romantic", e: "🥰", l: "Romantic", s: "love" },
-  { key: "happy", e: "😊", l: "Happy", s: "happy" },
-  { key: "miss", e: "🥺", l: "Miss U", s: "love" },
-  { key: "sleepy", e: "😴", l: "Sleepy", s: "chime" },
-  { key: "hungry", e: "😋", l: "Hungry", s: "happy" },
-  { key: "angry", e: "😡", l: "Angry", s: "angry" },
-  { key: "sad", e: "😢", l: "Sad", s: "sad" },
-  { key: "busy", e: "💼", l: "Busy", s: "chime" },
-  { key: "excited", e: "🤩", l: "Excited", s: "happy" },
-  { key: "sick", e: "🤒", l: "Sick", s: "sad" },
-  { key: "shy", e: "🙈", l: "Shy", s: "kiss" },
-  { key: "kissy", e: "😘", l: "Kissy", s: "kiss" },
-  { key: "moody", e: "🖤", l: "Moody", s: "sad" },
-  { key: "night", e: "🌙", l: "Night Vibe", s: "chime" },
-  { key: "cozy", e: "🧸", l: "Cozy", s: "love" },
-  { key: "royal", e: "👑", l: "Royal", s: "gift" }
-];
+const MOODS = MOOD_DEFS;
 
 let myMoodText = "";
 let myMoodKey = "";
 let myActivityText = localStorage.getItem(MY_ACT_KEY) || "";
 let myDesireText = localStorage.getItem(MY_DESIRE_KEY) || "";
-let activeLuxuryTheme = localStorage.getItem(LUXURY_THEME_KEY) || "default";
+let activeLuxuryTheme = localStorage.getItem(LUXURY_THEME_KEY) || "midnight-velvet";
 let partnerMoodText = "";
 let partnerActivityText = "";
 let partnerDesireText = "";
@@ -101,6 +91,7 @@ let isPartnerOnline = false;
 let heartbeatInt = null;
 let unsubStatus = null;
 let isFirstStatusLoad = true;
+let lastAtmosphereAppliedAt = 0;
 let partnerTypingTimeout = null;
 let lastPulseSeen = Number(localStorage.getItem(PULSE_SEEN_KEY) || 0);
 let lastTogetherPulseSeen = Number(localStorage.getItem(TOGETHER_PULSE_SEEN_KEY) || 0);
@@ -207,6 +198,58 @@ function applyNightMoodGlow() {
   }
 }
 
+function isMoodLiveSyncEnabled() {
+  try {
+    return localStorage.getItem(MOOD_LIVE_SYNC_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function updateMoodSyncLabel(text = "") {
+  const el = document.getElementById("mood-sync-live-label");
+  if (!el) return;
+  if (text) {
+    el.innerText = text;
+    return;
+  }
+  el.innerText = isMoodLiveSyncEnabled()
+    ? "Jo aap ya partner select karenge dono screens par live dikhega"
+    : "Live sync paused (sirf aapke phone par theme apply hoga)";
+}
+
+function applyCombinedThemeTokens() {
+  const isDark = document.body.classList.contains("dark-mode");
+  const tokens = resolveMoodThemeTokens(activeLuxuryTheme, myMoodKey || "romantic", isDark);
+  const rootStyle = document.documentElement.style;
+  Object.entries(tokens).forEach(([cssVar, val]) => {
+    rootStyle.setProperty(cssVar, val);
+  });
+  const themeBtnEl = document.getElementById("theme-btn");
+  if (themeBtnEl) {
+    themeBtnEl.innerText = isDark ? "☀️ Light Silk" : "🌙 Velvet Dark";
+  }
+}
+
+function emitAtmosphereSync(extra = {}) {
+  if (!auth.currentUser || !db || !isMoodLiveSyncEnabled()) return;
+  setDoc(
+    doc(db, "status", auth.currentUser.uid),
+    {
+      ...extra,
+      atmosphereSync: {
+        moodKey: myMoodKey || "romantic",
+        moodText: myMoodText || "🥰 Romantic",
+        luxuryTheme: activeLuxuryTheme || "midnight-velvet",
+        syncEnabled: true,
+        by: auth.currentUser.uid,
+        at: Date.now()
+      }
+    },
+    { merge: true }
+  ).catch(() => {});
+}
+
 function applyMoodTheme(themeKey) {
   [...document.body.classList].forEach(c => {
     if (c.startsWith("theme-")) document.body.classList.remove(c);
@@ -215,10 +258,11 @@ function applyMoodTheme(themeKey) {
   document.querySelectorAll("#mood-grid .mood-item").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.key === themeKey);
   });
+  applyCombinedThemeTokens();
 }
 
-function applyLuxuryTheme(themeKey = "default") {
-  activeLuxuryTheme = themeKey || "default";
+function applyLuxuryTheme(themeKey = "midnight-velvet") {
+  activeLuxuryTheme = themeKey || "midnight-velvet";
   [...document.body.classList].forEach(c => {
     if (c.startsWith("lux-")) document.body.classList.remove(c);
   });
@@ -231,22 +275,29 @@ function applyLuxuryTheme(themeKey = "default") {
   document.querySelectorAll("#luxury-theme-row [data-lux-theme]").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.luxTheme === activeLuxuryTheme);
   });
+  applyCombinedThemeTokens();
 }
 
-function selectMoodByKey(key) {
+function selectMoodByKey(key, { silent = false, emit = true } = {}) {
   const found = MOODS.find(m => m.key === key);
   if (!found) return;
   myMoodKey = found.key;
   myMoodText = `${found.e} ${found.l}`;
-  document.getElementById("mood-btn").innerText = found.e;
+  const moodBtnEl = document.getElementById("mood-btn");
+  if (moodBtnEl) moodBtnEl.innerText = found.e;
   try {
     localStorage.setItem(MY_MOOD_KEY, JSON.stringify({ key: found.key, emoji: found.e, text: myMoodText }));
   } catch {}
   applyMoodTheme(found.key);
   renderMoodStatusLine();
-  playEmotionSound(found.s);
-  if (auth.currentUser && db) {
-    setDoc(doc(db, "status", auth.currentUser.uid), { mood: myMoodText, moodKey: found.key }, { merge: true }).catch(() => {});
+  if (!silent) playMoodSound(found.key);
+  if (emit && auth.currentUser && db) {
+    if (isMoodLiveSyncEnabled()) {
+      emitAtmosphereSync({ mood: myMoodText, moodKey: found.key });
+      updateMoodSyncLabel(`Live synced: ${myMoodText} (${activeLuxuryTheme})`);
+    } else {
+      setDoc(doc(db, "status", auth.currentUser.uid), { mood: myMoodText, moodKey: found.key }, { merge: true }).catch(() => {});
+    }
   }
 }
 
@@ -372,41 +423,33 @@ window.handleAndroidBack = function () {
   return false;
 };
 
-// Scattered multilingual love wallpaper
+// Scattered multilingual romantic calligraphy wallpaper (3x12 non-overlapping lattice)
 function buildLoveBackground() {
   const bg = document.getElementById("love-background");
-  const texts = [
-    ["Janan loves Mino 💕", 4, 4, "bg-big", -14], ["Mino loves Janan ❤️", 10, 48, "bg-big", 12],
-    ["Zargoo 🥰", 16, 12, "bg-med", -10], ["Jwandun 🧸", 18, 66, "bg-small", 16],
-    ["Mama 🌸", 24, 34, "bg-med", -8], ["Kachocho 🐻", 29, 6, "bg-small", 14],
-    ["Katoto ✨", 32, 58, "bg-small", -16], ["Zra Sar 😘", 37, 22, "bg-med", 10],
-    ["Love 💖", 42, 72, "bg-big", -12], ["Bacha 💕", 46, 8, "bg-small", 15],
-    ["Kachocha ❤️", 50, 40, "bg-med", -6], ["Sqaman 💕", 55, 68, "bg-small", 14],
-    ["Jan 💖", 59, 14, "bg-big", -15], ["Mino ❤️", 63, 52, "bg-big", 10],
-    ["جاناں ❤️", 68, 28, "bg-big", -8], ["مینو 💕", 73, 66, "bg-big", 12],
-    ["زما ژوند 🌸", 77, 6, "bg-med", -10], ["زما زړه 💖", 81, 46, "bg-med", 14],
-    ["چن ماہی 🌙", 85, 16, "bg-small", -12], ["سوھنا یار 🥰", 88, 62, "bg-small", 16],
-    ["میری جان 💘", 92, 34, "bg-big", -6], ["زما جانانه 🌹", 7, 28, "bg-small", 8],
-    ["تاسو زما هر څه یئ 🌷", 53, 2, "bg-small", -10], ["ہمیشہ ساتھ ♾️", 22, 80, "bg-small", 12],
-    ["میرا ڈھولن 💞", 65, 78, "bg-small", -14], ["Janan & Mino 💖", 94, 4, "bg-med", 10],
-    ["رب راکھا 🤲", 40, 44, "bg-small", -18], ["Sweet Mino 🍯", 84, 76, "bg-small", 11]
-  ];
+  if (!bg) return;
+  const cols = 3;
+  const rows = 12;
   const emojis = [
-    ["❤️", 6, 84, 24, 12], ["💖", 13, 26, 18, -18], ["😘", 19, 44, 28, 15],
-    ["🥰", 25, 86, 22, -12], ["💕", 28, 52, 16, 20], ["🧸", 34, 4, 26, -15],
-    ["🌸", 39, 86, 20, 10], ["💋", 44, 52, 24, -20], ["✨", 49, 22, 16, 14],
-    ["🦋", 54, 88, 25, -10], ["🌹", 61, 36, 20, 18], ["💘", 66, 84, 30, -14],
-    ["💓", 71, 6, 22, 12], ["💞", 76, 56, 18, -16], ["🐥", 79, 86, 24, 15],
-    ["🍓", 86, 44, 17, -12], ["🌙", 90, 84, 26, 10], ["💍", 95, 58, 22, -18],
-    ["🎀", 15, 90, 18, 16], ["🍫", 48, 90, 20, -12], ["🫶", 31, 38, 17, 14]
+    ["❤️", 10, 91, 17, 12], ["💖", 18, 3, 15, -14], ["😘", 27, 92, 19, 10],
+    ["🥰", 36, 3, 16, -10], ["💕", 45, 91, 15, 16], ["🧸", 54, 3, 17, -12],
+    ["🌸", 63, 91, 16, 10], ["✨", 72, 3, 15, -14], ["🦋", 81, 91, 17, 8],
+    ["🌙", 89, 5, 17, -10], ["💍", 91, 89, 16, 14]
   ];
   bg.innerHTML = "";
-  texts.forEach(([txt, top, left, cls, rot]) => {
+  const colPositions = [4.5, 35.5, 66.5];
+  ROMANTIC_WALLPAPER_ITEMS.forEach((item, idx) => {
+    const row = Math.floor(idx / cols);
+    const col = idx % cols;
+    const rowJitter = (col === 1 ? 1.8 : -0.8);
+    const colJitter = (row % 2 === 0 ? 1.5 : -1.5);
+    const top = Math.min(91, Math.max(9.5, 10 + (row / rows) * 80 + rowJitter));
+    const left = Math.min(76, Math.max(3, colPositions[col] + colJitter));
+    const rot = ((idx % 5) - 2) * 4;
     const sp = document.createElement("span");
-    sp.className = `bg-text ${cls}`;
-    sp.innerText = txt;
-    sp.style.top = top + "%";
-    sp.style.left = left + "%";
+    sp.className = `bg-text ${item.size || "bg-med"}`;
+    sp.innerText = item.text;
+    sp.style.top = top.toFixed(1) + "%";
+    sp.style.left = left.toFixed(1) + "%";
     sp.style.transform = `rotate(${rot}deg)`;
     bg.appendChild(sp);
   });
@@ -463,11 +506,41 @@ if (backToNotesFromLogin) {
   backToNotesFromLogin.addEventListener("click", hideChatToNotes);
 }
 
-// Header, Dropdowns & Auto-Hide Privacy Setting
+// Header, Thumb Dock, Dropdowns & Auto-Hide Privacy Setting
 const callDropdown = document.getElementById("call-dropdown");
 const moreDropdown = document.getElementById("more-dropdown");
 const emojiPicker = document.getElementById("emoji-picker");
 const reactionPopup = document.getElementById("reaction-popup");
+const dockButtons = [...document.querySelectorAll("#thumb-nav-dock .dock-nav-btn[data-dock-tab]")];
+
+function setActiveDockTab(tab = "chat") {
+  dockButtons.forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.dockTab === tab);
+  });
+}
+
+document.getElementById("dock-chat-btn")?.addEventListener("click", () => {
+  setActiveDockTab("chat");
+  moreDropdown.style.display = "none";
+  callDropdown.style.display = "none";
+  const qc = document.getElementById("quick-chocolate-bar");
+  if (qc) qc.style.display = "none";
+  document.getElementById("codeword-card-btn")?.classList.remove("active");
+});
+document.getElementById("dock-choc-btn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  moreDropdown.style.display = "none";
+  callDropdown.style.display = "none";
+  const qc = document.getElementById("quick-chocolate-bar");
+  const isClosed = !qc || qc.style.display === "none" || !qc.style.display;
+  document.getElementById("codeword-card-btn")?.click();
+  setActiveDockTab(isClosed ? "choc" : "chat");
+});
+document.getElementById("care-studio-btn")?.addEventListener("click", () => setActiveDockTab("care"));
+document.getElementById("games-btn")?.addEventListener("click", () => setActiveDockTab("games"));
+document.getElementById("close-choc-bar-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
+document.getElementById("close-care-modal-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
+document.getElementById("close-games-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
 
 document.getElementById("call-menu-btn").addEventListener("click", e => {
   e.stopPropagation();
@@ -477,20 +550,26 @@ document.getElementById("call-menu-btn").addEventListener("click", e => {
 document.getElementById("more-menu-btn").addEventListener("click", e => {
   e.stopPropagation();
   callDropdown.style.display = "none";
-  moreDropdown.style.display = moreDropdown.style.display === "flex" ? "none" : "flex";
+  const nextOpen = moreDropdown.style.display !== "flex";
+  moreDropdown.style.display = nextOpen ? "flex" : "none";
+  setActiveDockTab(nextOpen ? "hub" : "chat");
 });
 document.addEventListener("click", () => {
   callDropdown.style.display = "none";
-  moreDropdown.style.display = "none";
+  if (moreDropdown.style.display === "flex") {
+    moreDropdown.style.display = "none";
+    setActiveDockTab("chat");
+  }
   emojiPicker.style.display = "none";
   if (Date.now() - chat.getPopupOpenedAt() > 450) reactionPopup.style.display = "none";
   notes.resetAutoHideTimer(() => call.hasActiveCall());
 });
 
-if (localStorage.getItem(THEME_KEY) === "1") document.body.classList.add("dark-mode");
+if (localStorage.getItem(THEME_KEY) !== "0") document.body.classList.add("dark-mode");
 document.getElementById("theme-btn").addEventListener("click", () => {
   document.body.classList.toggle("dark-mode");
   localStorage.setItem(THEME_KEY, document.body.classList.contains("dark-mode") ? "1" : "0");
+  applyCombinedThemeTokens();
 });
 document.getElementById("hide-btn").addEventListener("click", hideChatToNotes);
 
@@ -952,7 +1031,11 @@ if (luxThemeRow) {
     b.innerText = th.label;
     b.onclick = () => {
       applyLuxuryTheme(th.key);
-      playEmotionSound("chime");
+      playMoodSound(myMoodKey || "romantic");
+      if (isMoodLiveSyncEnabled()) {
+        emitAtmosphereSync();
+        updateMoodSyncLabel(`Live synced theme: ${th.label}`);
+      }
     };
     luxThemeRow.appendChild(b);
   });
@@ -960,13 +1043,35 @@ if (luxThemeRow) {
 applyLuxuryTheme(activeLuxuryTheme);
 renderMoodStatusLine();
 
+const moodLiveSyncToggle = document.getElementById("mood-live-sync-toggle");
+if (moodLiveSyncToggle) {
+  moodLiveSyncToggle.checked = isMoodLiveSyncEnabled();
+  updateMoodSyncLabel();
+  moodLiveSyncToggle.addEventListener("change", () => {
+    try {
+      localStorage.setItem(MOOD_LIVE_SYNC_KEY, moodLiveSyncToggle.checked ? "1" : "0");
+    } catch {}
+    updateMoodSyncLabel();
+    if (moodLiveSyncToggle.checked) {
+      emitAtmosphereSync();
+    }
+  });
+} else {
+  updateMoodSyncLabel();
+}
+
 const moodGrid = document.getElementById("mood-grid");
 MOODS.forEach(m => {
   const b = document.createElement("button");
   b.className = "mood-item";
   b.type = "button";
   b.dataset.key = m.key;
-  b.innerText = `${m.e} ${m.l}`;
+  const labelSpan = document.createElement("span");
+  labelSpan.innerText = `${m.e} ${m.l}`;
+  const soundChip = document.createElement("span");
+  soundChip.className = "mood-sound-chip";
+  soundChip.innerText = `♪ ${MOOD_SOUND_SPECS[m.s]?.label || "Chime"}`;
+  b.append(labelSpan, soundChip);
   if (m.key === myMoodKey) b.classList.add("active");
   b.onclick = () => {
     document.getElementById("mood-modal").style.display = "none";
@@ -987,10 +1092,15 @@ document.getElementById("reset-mood-theme-btn").addEventListener("click", () => 
   } catch {}
   desireRow?.querySelectorAll("button").forEach(btn => btn.classList.remove("active"));
   applyMoodTheme("");
-  applyLuxuryTheme("default");
+  applyLuxuryTheme("midnight-velvet");
   renderMoodStatusLine();
   if (auth.currentUser && db) {
-    setDoc(doc(db, "status", auth.currentUser.uid), { mood: "", moodKey: "", desire: "" }, { merge: true }).catch(() => {});
+    if (isMoodLiveSyncEnabled()) {
+      emitAtmosphereSync({ mood: "", moodKey: "", desire: "" });
+      updateMoodSyncLabel("Reset to Midnight Velvet synced with partner");
+    } else {
+      setDoc(doc(db, "status", auth.currentUser.uid), { mood: "", moodKey: "", desire: "" }, { merge: true }).catch(() => {});
+    }
   }
 });
 document.getElementById("mood-btn").addEventListener("click", () => {
@@ -1132,6 +1242,31 @@ if (app) {
           }
           if (data.secretVibe) {
             featuresStudio.handleRemoteSecretVibe(data.secretVibe, isFirstStatusLoad);
+          }
+          if (data.chocolateLiveSync) {
+            chat.applyRemoteChocolateSync(data.chocolateLiveSync, d.id, isFirstStatusLoad);
+          }
+
+          if (data.atmosphereSync && isMoodLiveSyncEnabled()) {
+            const atmoPacket = normalizeAtmosphereSyncPayload(data.atmosphereSync, d.id);
+            if (shouldApplyAtmosphereSync(atmoPacket, user.uid, lastAtmosphereAppliedAt)) {
+              lastAtmosphereAppliedAt = atmoPacket.at;
+              let changed = false;
+              if (atmoPacket.luxuryTheme && atmoPacket.luxuryTheme !== activeLuxuryTheme) {
+                applyLuxuryTheme(atmoPacket.luxuryTheme);
+                changed = true;
+              }
+              if (atmoPacket.moodKey && atmoPacket.moodKey !== myMoodKey) {
+                selectMoodByKey(atmoPacket.moodKey, { silent: true, emit: false });
+                changed = true;
+              }
+              if (changed) {
+                updateMoodSyncLabel(`Partner live sync: ${atmoPacket.moodText || atmoPacket.moodKey || atmoPacket.luxuryTheme}`);
+                if (!isFirstStatusLoad && notes.isChatVisible() && document.visibilityState === "visible") {
+                  playMoodSound(atmoPacket.moodKey || myMoodKey || "romantic");
+                }
+              }
+            }
           }
 
           const syncArr = [

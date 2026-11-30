@@ -1,200 +1,446 @@
-/* --- GOOGLE FONTS --- */
-@import url('https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&family=Quicksand:wght@500;600&family=Caveat:wght@500;700&display=swap');
+/* --- DESIGN SYSTEM FONTS & ROOT TOKENS --- */
+:root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-editorial: 'Cormorant Garamond', Georgia, serif;
+    --font-romantic: 'Dancing Script', 'Cormorant Garamond', cursive;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
-* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Quicksand', sans-serif; }
+    /* Midnight Velvet & Rose Gold Core Tokens */
+    --velvet-canvas: #0f0911;
+    --velvet-surface: #19101c;
+    --velvet-elevated: #241728;
+    --velvet-border: rgba(232, 168, 154, 0.22);
+    --velvet-ink: #f6e9ec;
+    --velvet-muted: #c99da8;
+    --rose-primary: #d9467a;
+    --rose-gold: #e8a89a;
+    --champagne-gold: #e6c27a;
 
-body { 
-    background-color: #fff0f5; 
-    color: #4a4a4a; 
-    display: flex; 
-    flex-direction: column; 
-    height: 100vh; 
-    height: 100dvh; 
-    overflow: hidden; 
+    /* Normal Utility Notes Disguise Tokens */
+    --notes-bg: #faf9f7;
+    --notes-surface: #ffffff;
+    --notes-border: #e7e5e4;
+    --notes-ink: #1c1917;
+    --notes-muted: #78716c;
+    --notes-accent: #292524;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+}
+
+body {
+    background-color: var(--velvet-canvas);
+    color: var(--velvet-ink);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
 }
 
 /* =========================================
-   1. NOTES APP DESIGN (DISGUISE)
+   1. NORMAL UTILITY NOTES APP (DISGUISE)
    ========================================= */
 #notes-screen {
-    display: flex; flex-direction: column; height: 100vh; height: 100dvh;
-    background: #fff9c4; /* Notepad yellow color */
-    padding: 20px; 
-    background-image: repeating-linear-gradient(transparent, transparent 39px, #e0e0e0 39px, #e0e0e0 40px);
-    background-position: 0 80px; /* Text lines */
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    background: var(--notes-bg);
+    color: var(--notes-ink);
+    padding: 20px;
+    gap: 12px;
 }
+
 .notes-header {
-    border-bottom: 2px solid #ffb300;
-    padding-bottom: 10px;
-    margin-bottom: 20px;
+    border-bottom: 1px solid var(--notes-border);
+    padding-bottom: 12px;
+    margin-bottom: 4px;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
 }
+
 .notes-header h2 {
-    font-family: 'Caveat', cursive; font-size: 32px; color: #333; font-weight: 700;
+    font-family: var(--font-sans);
+    font-size: 22px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--notes-ink);
+    font-weight: 700;
 }
+
 .notes-header .date {
-    font-size: 14px; color: #666; font-weight: 600;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: var(--notes-muted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
 }
+
+#note-title {
+    font-family: var(--font-sans) !important;
+    font-size: 18px !important;
+    font-weight: 600 !important;
+    color: var(--notes-ink) !important;
+    background: var(--notes-surface) !important;
+    border: 1px solid var(--notes-border) !important;
+    border-radius: 12px !important;
+    padding: 12px 14px !important;
+    outline: none;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#note-title:focus {
+    border-color: #a8a29e !important;
+    box-shadow: 0 0 0 3px rgba(41, 37, 36, 0.08);
+}
+
 #note-content {
-    flex: 1;
+    flex: 1 0 220px;
     width: 100%;
-    background: transparent;
-    border: none;
-    font-family: 'Caveat', cursive;
-    font-size: 24px;
-    line-height: 40px; /* Matches the ruled lines */
-    color: #222;
+    background: var(--notes-surface);
+    border: 1px solid var(--notes-border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    font-family: var(--font-sans) !important;
+    font-size: 15px !important;
+    line-height: 1.65 !important;
+    color: var(--notes-ink);
     resize: none;
     outline: none;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
+
+#note-content:focus {
+    border-color: #a8a29e;
+    box-shadow: 0 0 0 3px rgba(41, 37, 36, 0.08);
+}
+
 .notes-footer {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    padding-top: 20px;
+    align-items: stretch;
+    padding-top: 4px;
 }
+
 #save-note-btn {
-    background: #ffb300;
-    color: #333;
-    font-weight: 700;
-    border: none;
-    padding: 15px;
-    border-radius: 10px;
-    width: 100%;
-    max-width: 300px;
-    font-size: 16px;
+    background: var(--notes-accent);
+    color: #faf9f7;
+    font-family: var(--font-sans);
+    font-weight: 600;
+    border: 1px solid var(--notes-accent);
+    padding: 13px 18px;
+    border-radius: 12px;
+    font-size: 14px;
+    min-height: 44px;
     cursor: pointer;
-    box-shadow: 0 4px 10px rgba(255, 179, 0, 0.3);
+    box-shadow: 0 2px 8px rgba(28, 25, 23, 0.12);
+    transition: transform 0.15s ease, background-color 0.15s ease;
 }
+
+#save-note-btn:active {
+    transform: scale(0.985);
+}
+
 #note-status {
-    margin-top: 10px; font-size: 14px; font-weight: 600;
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--notes-muted);
+    text-align: center;
 }
 
 /* =========================================
-   2. LOGIN SCREEN
+   2. MIDNIGHT VELVET & ROSE GOLD LOGIN
    ========================================= */
-#login-screen { 
-    display: flex; flex-direction: column; align-items: center; justify-content: center; 
-    height: 100vh; height: 100dvh; padding: 20px; 
-    background: linear-gradient(135deg, #fff0f5, #ffd1dc);
+#login-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    height: 100dvh;
+    padding: 24px;
+    background:
+        radial-gradient(circle at 22% 18%, rgba(217, 70, 122, 0.22) 0%, transparent 45%),
+        radial-gradient(circle at 82% 80%, rgba(232, 168, 154, 0.18) 0%, transparent 48%),
+        linear-gradient(165deg, #0b060d 0%, #170d1b 55%, #211023 100%);
+    color: var(--velvet-ink);
 }
-#login-screen h2 { 
-    margin-bottom: 30px; color: #d81b60; font-size: 36px; 
-    font-family: 'Dancing Script', cursive; font-weight: 700;
-    text-shadow: 2px 2px 4px rgba(216, 27, 96, 0.1);
+
+#login-screen h2 {
+    margin-bottom: 22px;
+    color: var(--rose-gold);
+    font-size: clamp(32px, 5vw, 42px);
+    font-family: var(--font-editorial);
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+    text-align: center;
 }
-input { 
-    width: 100%; max-width: 320px; padding: 15px; margin: 10px 0; 
-    border-radius: 20px; border: 2px solid #ffb6c1; background: white; color: #333; 
-    outline: none; font-size: 15px; font-weight: 600;
+
+#login-screen input {
+    width: 100%;
+    max-width: 340px;
+    padding: 14px 16px;
+    margin: 7px 0;
+    border-radius: 16px;
+    border: 1px solid rgba(232, 168, 154, 0.28);
+    background: rgba(25, 16, 28, 0.92);
+    color: var(--velvet-ink);
+    outline: none;
+    font-size: 15px;
+    font-weight: 500;
+    min-height: 48px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
-#login-btn { 
-    padding: 15px; margin-top: 15px; background: #d81b60; color: white; 
-    border: none; border-radius: 20px; cursor: pointer; font-weight: 600; 
-    width: 100%; max-width: 320px; font-size: 16px; font-family: 'Quicksand', sans-serif;
-    transition: 0.3s; box-shadow: 0 6px 15px rgba(216, 27, 96, 0.3);
+
+#login-screen input::placeholder {
+    color: var(--velvet-muted);
+    opacity: 0.78;
 }
-.error { color: #d32f2f; margin-top: 15px; font-size: 14px; text-align: center; font-weight: 600; }
+
+#login-screen input:focus {
+    border-color: var(--rose-gold);
+    box-shadow: 0 0 0 3px rgba(232, 168, 154, 0.16);
+}
+
+#login-btn {
+    padding: 14px 20px;
+    margin-top: 14px;
+    background: linear-gradient(135deg, var(--rose-primary), #b83264);
+    color: #fff8fa;
+    border: 1px solid rgba(232, 168, 154, 0.35);
+    border-radius: 16px;
+    cursor: pointer;
+    font-weight: 600;
+    width: 100%;
+    max-width: 340px;
+    min-height: 48px;
+    font-size: 15px;
+    font-family: var(--font-sans);
+    transition: transform 0.18s ease, box-shadow 0.2s ease;
+    box-shadow: 0 10px 26px rgba(217, 70, 122, 0.32);
+}
+
+#login-btn:active {
+    transform: scale(0.985);
+}
+
+.error {
+    color: #fda4af;
+    margin-top: 14px;
+    font-size: 13px;
+    text-align: center;
+    font-weight: 600;
+}
 
 /* =========================================
-   3. CHAT SCREEN
+   3. CHAT SANCTUARY BASE SHELL
    ========================================= */
-#chat-screen { display: none; flex-direction: column; height: 100vh; height: 100dvh; position: relative; }
-
-/* Header (Online Status & Buttons) */
-header { 
-    background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px);
-    padding: 10px 15px; display: flex; justify-content: space-between; 
-    align-items: center; box-shadow: 0 4px 15px rgba(0,0,0,0.05); z-index: 10; flex-shrink: 0;
+#chat-screen {
+    display: none;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    position: relative;
+    background: var(--theme-canvas, linear-gradient(165deg, #0e0812 0%, #1c1024 100%));
+    color: var(--velvet-ink);
 }
+
+header#main-header {
+    background: var(--theme-hdr, rgba(25, 16, 28, 0.88));
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    padding: 8px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    z-index: 20;
+    flex-shrink: 0;
+}
+
 .header-left {
-    display: flex; flex-direction: column; gap: 2px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
 }
-header h3 { 
-    color: #d81b60; font-size: 22px; font-family: 'Dancing Script', cursive; font-weight: 700;
-    display: flex; align-items: center; gap: 8px; margin: 0;
+
+header#main-header h3 {
+    color: var(--theme-hdr-title, var(--rose-gold));
+    font-size: 20px;
+    font-family: var(--font-editorial);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    letter-spacing: 0.01em;
 }
+
 #partner-status {
-    font-size: 11px; font-weight: 600; color: #f44336; font-family: 'Quicksand', sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--velvet-muted);
+    font-family: var(--font-sans);
 }
+
 .header-right {
-    display: flex; align-items: center; gap: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
-#clear-chat-btn {
-    background: #ffe5ec; padding: 8px 12px; width: auto; margin: 0; 
-    font-size: 16px; color: #d81b60; border-radius: 15px; box-shadow: none; 
-    font-weight: 600; border: none; cursor: pointer;
-}
-#clear-chat-btn:hover { background: #ffcdd2; }
-#logout-btn { 
-    background: #ffebee; padding: 8px 12px; width: auto; margin: 0; 
-    font-size: 13px; color: #d32f2f; border-radius: 15px; box-shadow: none; 
-    font-weight: 600; border: none; cursor: pointer;
-}
-#logout-btn:hover { background: #ffcdd2; }
 
-/* Background Names and Emojis */
+/* Calligraphic Romantic Wallpaper */
 #love-background {
-    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-    pointer-events: none; z-index: 1; overflow: hidden;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    overflow: hidden;
 }
+
 .bg-text {
-    position: absolute; font-family: 'Dancing Script', cursive;
-    font-size: 22px; font-weight: 700; color: #f48fb1; 
-    opacity: 0.4; transform: rotate(-15deg); white-space: nowrap;
-}
-.bg-emoji { position: absolute; font-size: 26px; opacity: 0.5; transform: rotate(10deg); }
-.bg-text:nth-child(even) { transform: rotate(15deg); color: #ce93d8; }
-.bg-text:nth-child(3n) { transform: rotate(-5deg); color: #f06292; }
-.bg-emoji:nth-child(even) { transform: rotate(-20deg); }
-
-/* Messages Area */
-#messages-container { 
-    flex: 1; min-height: 0; padding: 20px 15px; overflow-y: auto; 
-    display: flex; flex-direction: column; gap: 15px; 
-    z-index: 5; position: relative;
+    position: absolute;
+    font-family: var(--font-romantic);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--theme-wall-color, var(--rose-gold));
+    opacity: var(--theme-wall-opacity, 0.12);
+    white-space: nowrap;
+    letter-spacing: 0.02em;
+    user-select: none;
 }
 
-.msg-bubble { 
-    max-width: 80%; padding: 12px 18px; border-radius: 22px; font-size: 15px; 
-    line-height: 1.5; position: relative; word-wrap: break-word; font-weight: 600;
-    display: flex; flex-direction: column; box-shadow: 0 4px 12px rgba(0,0,0,0.08); 
+.bg-emoji {
+    position: absolute;
+    font-size: 20px;
+    opacity: 0.11;
+    user-select: none;
 }
-.msg-sent { 
-    background: linear-gradient(135deg, #ff8fb1, #d81b60); color: white; 
-    align-self: flex-end; border-bottom-right-radius: 5px; 
-}
-.msg-received { 
-    background: rgba(255, 255, 255, 0.95); color: #333; align-self: flex-start; border-bottom-left-radius: 5px; 
-    border: 1px solid #ffe5ec;
-}
-.msg-time { font-size: 11px; opacity: 0.8; align-self: flex-end; margin-top: 5px; font-weight: 500;}
 
-/* Input Area (Keyboard fix ke sath) */
-#input-area { 
-    display: flex; padding: 12px 15px; background: rgba(255, 255, 255, 0.95); gap: 10px; 
-    align-items: flex-end; padding-bottom: max(15px, env(safe-area-inset-bottom));
-    box-shadow: 0 -4px 15px rgba(0,0,0,0.05); border-radius: 30px 30px 0 0;
-    flex-shrink: 0; width: 100%; z-index: 10;
+/* Messages Stream */
+#messages-container {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 14px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    z-index: 5;
+    position: relative;
 }
-.input-wrapper { 
-    flex: 1; display: flex; background: #fff0f5; border-radius: 25px; 
-    padding: 5px 15px; align-items: center; border: 2px solid #ffd1dc;
+
+.msg-bubble {
+    max-width: min(80%, 540px);
+    padding: 11px 16px;
+    border-radius: 20px;
+    font-size: 14.5px;
+    line-height: 1.55;
+    position: relative;
+    word-wrap: break-word;
+    font-weight: 500;
+    display: flex;
+    flex-direction: column;
+    letter-spacing: 0.01em;
 }
-#message-input { 
-    flex: 1; background: transparent; border: none; color: #333; 
-    padding: 12px 5px; font-size: 15px; resize: none; max-height: 100px; 
-    outline: none; margin: 0; font-weight: 500;
+
+.msg-sent {
+    background: var(--theme-sent, linear-gradient(135deg, #c7376c, #7b1e49));
+    color: var(--theme-sent-text, #fff8fb);
+    align-self: flex-end;
+    border-bottom-right-radius: 6px;
 }
-#send-btn { 
-    width: 48px; height: 48px; border-radius: 50%; margin: 0; padding: 0; 
-    display: flex; align-items: center; justify-content: center; font-size: 20px; 
-    background: #d81b60; color: white; flex-shrink: 0; box-shadow: 0 4px 10px rgba(216, 27, 96, 0.3);
-    min-width: 48px; border: none; cursor: pointer;
+
+.msg-received {
+    background: var(--theme-recv, rgba(25, 16, 28, 0.94));
+    color: var(--theme-recv-text, var(--velvet-ink));
+    align-self: flex-start;
+    border-bottom-left-radius: 6px;
+    border: 1px solid var(--theme-recv-border, var(--velvet-border));
 }
-.emoji-btn { 
-    background: transparent; color: #f06292; font-size: 24px; 
-    border: none; margin: 0; padding: 0 8px; width: auto; cursor: pointer; box-shadow: none; 
+
+.msg-time {
+    font-size: 11px;
+    opacity: 0.78;
+    align-self: flex-end;
+    margin-top: 4px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Composer Shell */
+#input-area {
+    display: flex;
+    padding: 8px 10px;
+    background: var(--theme-dock, rgba(19, 12, 22, 0.92));
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+    width: 100%;
+    z-index: 10;
+}
+
+.input-wrapper {
+    flex: 1;
+    display: flex;
+    background: var(--theme-input-wrap, rgba(36, 23, 40, 0.9));
+    border-radius: 22px;
+    padding: 4px 12px;
+    align-items: center;
+    border: 1px solid var(--theme-input-border, var(--velvet-border));
+}
+
+#message-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: var(--theme-recv-text, var(--velvet-ink));
+    padding: 9px 4px;
+    font-size: 14.5px;
+    resize: none;
+    max-height: 100px;
+    outline: none;
+    margin: 0;
+    font-weight: 500;
+}
+
+#send-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    border-radius: 50%;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    background: linear-gradient(135deg, var(--rose-primary), #a82d5c);
+    color: #fff8fa;
+    flex-shrink: 0;
+    border: 1px solid rgba(232, 168, 154, 0.35);
+    cursor: pointer;
+}
+
+.emoji-btn {
+    background: transparent;
+    color: var(--theme-accent, var(--rose-gold));
+    font-size: 21px;
+    border: none;
+    margin: 0;
+    padding: 0 6px 0 0;
+    width: auto;
+    cursor: pointer;
 }

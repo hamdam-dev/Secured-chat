@@ -23,7 +23,7 @@ export const DISGUISE_SKINS = [
 ];
 
 export const LUXURY_THEMES = [
-  { key: "default", label: "🌸 Classic Pink" },
+  { key: "default", label: "🌸 Classic Silk" },
   { key: "midnight-velvet", label: "🖤 Midnight Velvet" },
   { key: "rose-gold", label: "✨ Rose Gold" },
   { key: "crimson-silk", label: "🌹 Crimson Silk" }
@@ -211,7 +211,7 @@ export function canEditMessage(msg, myUid, nowMs = Date.now(), maxWindowMs = 15 
   if (!msg || !myUid || msg.sender !== myUid || msg.isPending) return false;
   const dec = msg.decrypted;
   if (!dec || typeof dec.text !== "string") return false;
-  if (dec.imageData || dec.audioData || dec.giftData || dec.gameData || dec.capsuleData || dec.songCard || dec.walletRedeem || dec.walletGift || dec.carePing || dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard) {
+  if (dec.imageData || dec.audioData || dec.giftData || dec.gameData || dec.capsuleData || dec.songCard || dec.walletRedeem || dec.walletGift || dec.carePing || dec.letterData || dec.questionCard || dec.ritualCard || dec.periodCard || dec.codewordCard || dec.symbolicCard) {
     return false;
   }
   const createdMs = (msg.createdAtSec || 0) * 1000;
@@ -266,10 +266,18 @@ export function resolveNightMoodKey(myDesireText = "", partnerDesireText = "") {
 }
 
 export const CLOSENESS_FX_MODES = [
-  { key: "hug", icon: "🤗", label: "Warm Hug", caption: "Dooriyan mita kar ek garam jhappi 💖" },
-  { key: "heartbeat", icon: "💓", label: "Heartbeat Sync", caption: "Dil ki dhadkan tumhare naam 💓" },
-  { key: "kiss", icon: "😘", label: "Flying Kisses", caption: "Meethi si pappi hawaon ke zariye 💋" },
-  { key: "starbridge", icon: "🌌", label: "Star Bridge", caption: "Alag shehar, ek hi aasman ke neeche ✨" }
+  { key: "hug", icon: "🫂", label: "Tight Warm Hug", caption: "Dooriyan mita kar ek garam jhappi 💖" },
+  { key: "heartbeat", icon: "💓", label: "Heartbeat Sync", caption: "Hum dono ki dhadkan ek hi taal mein 💓" },
+  { key: "kiss", icon: "💋", label: "Sweet Kisses", caption: "Meethi si pappi hawaon ke zariye 😘💋" },
+  { key: "forehead_kiss", icon: "🥹", label: "Forehead Kiss", caption: "Tumhari peshani par sukoon bhara bosa 🤍" },
+  { key: "cuddle", icon: "🧸", label: "Blanket Cuddle", caption: "Ek hi chaadar mein simat kar pyar 🧸✨" },
+  { key: "handhold", icon: "🤝", label: "Haath Thaam Lo", caption: "Ungliyon mein ungliyan — kabhi na chhootna 🤝💞" },
+  { key: "chocolate_melt", icon: "🍫", label: "Chocolate Melt", caption: "Pighalta hua Chocolate mood — sirf tumhare liye 🍫🔥" },
+  { key: "honey_drip", icon: "🍯", label: "Honey Glow", caption: "Shehad jaisa meetha aur garam ehsaas 🍯💛" },
+  { key: "blush_whisper", icon: "🫣", label: "Kaan Mein Whisper", caption: "Dheere se kaan mein ek pyara sa raaz 🫣💓" },
+  { key: "slow_dance", icon: "🌙", label: "Moonlit Dance", caption: "Chandni raat mein sirf hum dono ka slow dance 🌙✨" },
+  { key: "lap_nap", icon: "😴", label: "Goad Mein Sukoon", caption: "Tumhari goad mein sar rakh kar saari thakan door 🤍" },
+  { key: "starbridge", icon: "🌌", label: "Starlight Bridge", caption: "Alag shehar, ek hi aasman ke neeche ✨" }
 ];
 
 export const CODEWORD_CARD_PRESETS = [
@@ -280,7 +288,7 @@ export const CODEWORD_CARD_PRESETS = [
     title: "Sweet Chocolate Card",
     tagline: "Pighalta hua meetha pyar — sirf tumhare liye 🍫✨",
     defaultNote: "Aaj mera Chocolate mood tumhari yaad mein bohot sweet ho raha hai 😉💖",
-    fx: "kiss"
+    fx: "chocolate_melt"
   },
   {
     key: "honey",
@@ -289,7 +297,7 @@ export const CODEWORD_CARD_PRESETS = [
     title: "Golden Honey Card",
     tagline: "Shehad jaisa meetha ehsaas & warm glow 🍯💛",
     defaultNote: "Mere Honey ki yaad aa rahi hai — door reh kar bhi dil bilkul paas hai 🔥🍯",
-    fx: "heartbeat"
+    fx: "honey_drip"
   },
   {
     key: "duo",
@@ -298,16 +306,61 @@ export const CODEWORD_CARD_PRESETS = [
     title: "Honey × Chocolate Duo",
     tagline: "Humara secret combo — pyar, masti aur kareebi 💞",
     defaultNote: "Jab hum milenge to Honey & Chocolate dono ki kami poori karni hai 😘✨",
-    fx: "hug"
+    fx: "kiss"
   },
   {
     key: "cuddle_hug",
-    emoji: "🤗",
+    emoji: "🫂",
     variant: "hug",
     title: "Long-Distance Hug",
     tagline: "Aankhein band karo, yeh jhappi mehsoos karo 🫂✨",
     defaultNote: "Kaash abhi tumhe zor se gale laga sakta/sakti — sab theek hai meri jaan 💖",
     fx: "hug"
+  },
+  {
+    key: "forehead_bosa",
+    emoji: "🥹",
+    variant: "forehead_kiss",
+    title: "Forehead Kiss Card",
+    tagline: "Sabse pyara sukoon aur hifazat ka ehsaas 🤍",
+    defaultNote: "Meri jaan tension mat lo — peshani par pyar bhara bosa aur dher saara pyar 🥹💖",
+    fx: "forehead_kiss"
+  },
+  {
+    key: "blanket_cuddle",
+    emoji: "🧸",
+    variant: "cuddle",
+    title: "Cozy Blanket Cuddle",
+    tagline: "Raat ki thandak mein ek garam simatna 🧸🔥",
+    defaultNote: "Aaj bas tumhari baahon mein simat kar bina kuch bole sukoon chahiye 🥺💞",
+    fx: "cuddle"
+  },
+  {
+    key: "finger_lock",
+    emoji: "🤝",
+    variant: "handhold",
+    title: "Haath Thaam Lo",
+    tagline: "Har faasle mein mera haath tumhare haath mein 🤝✨",
+    defaultNote: "Aankhein band karke apni ungliyan meri ungliyon mein mehsoos karo 🫶💖",
+    fx: "handhold"
+  },
+  {
+    key: "secret_whisper",
+    emoji: "🫣",
+    variant: "blush_whisper",
+    title: "Kaan Mein Whisper",
+    tagline: "Sirf hum dono ke beech ek meetha blush raaz 🫣💋",
+    defaultNote: "Kaan paas lao... tum mere sabse pyare aur sabse kareeb ehsaas ho 😘🔥",
+    fx: "blush_whisper"
+  },
+  {
+    key: "moon_dance",
+    emoji: "🌙",
+    variant: "slow_dance",
+    title: "Moonlit Slow Dance",
+    tagline: "Halki roshni, dheema geet aur sirf hum dono 🌙💃",
+    defaultNote: "Kaash aaj raat chand ke neeche tumhare saath ek slow dance kar paate ✨💖",
+    fx: "slow_dance"
   },
   {
     key: "star_bridge",
@@ -341,19 +394,529 @@ export function buildCodewordCardPayload({
   };
 }
 
+export function detectIntimateFxFromText(text = "") {
+  const raw = String(text || "").trim();
+  if (!raw) return "";
+  const t = raw.toLowerCase();
+  if (raw.includes("🍫") || /\b(chocolate|choc)\b/i.test(t)) return "chocolate_melt";
+  if (raw.includes("🍯") || /\b(honey|shehad)\b/i.test(t)) return "honey_drip";
+  if (/\b(forehead|peshani|maathe|bosa)\b/i.test(t)) return "forehead_kiss";
+  if (raw.includes("💋") || raw.includes("😘") || /\b(kiss|kisses|pappi|chummi|muah)\b/i.test(t)) return "kiss";
+  if (raw.includes("🫂") || raw.includes("🤗") || /\b(hug|jhappi|gale|baahon)\b/i.test(t)) return "hug";
+  if (raw.includes("🧸") || /\b(cuddle|snuggle|chaadar|simat)\b/i.test(t)) return "cuddle";
+  if (raw.includes("🤝") || raw.includes("🫶") || /\b(haath|hand|ungli)\b/i.test(t)) return "handhold";
+  if (raw.includes("🫣") || /\b(whisper|blush|sharma|kaan mein)\b/i.test(t)) return "blush_whisper";
+  if (/\b(dance|waltz|slow dance)\b/i.test(t)) return "slow_dance";
+  if (/\b(goad|lap|so ja|nap)\b/i.test(t)) return "lap_nap";
+  if (raw.includes("🌌") || /\b(stars|taare|chand|moon|sky)\b/i.test(t)) return "starbridge";
+  if (raw.includes("💓") || raw.includes("💖") || raw.includes("❤️") || /\b(love you|miss you|yaad|jaan|dhadkan|heartbeat)\b/i.test(t)) {
+    return "heartbeat";
+  }
+  return "";
+}
+
 export function resolveClosenessFxForPayload(dec = {}) {
   if (!dec || typeof dec !== "object") return "";
   if (dec.closenessFx && CLOSENESS_FX_MODES.some(f => f.key === dec.closenessFx)) {
     return dec.closenessFx;
   }
+  if (dec.symbolicCard?.fx && CLOSENESS_FX_MODES.some(f => f.key === dec.symbolicCard.fx)) {
+    return dec.symbolicCard.fx;
+  }
   if (dec.codewordCard?.fx && CLOSENESS_FX_MODES.some(f => f.key === dec.codewordCard.fx)) {
     return dec.codewordCard.fx;
+  }
+  if (dec.giftData) {
+    const g = `${dec.giftData.emoji || ""} ${dec.giftData.label || ""}`.toLowerCase();
+    if (g.includes("chocolate") || g.includes("🍫")) return "chocolate_melt";
+    if (g.includes("hug") || g.includes("🤗")) return "hug";
+    if (g.includes("kiss") || g.includes("💋")) return "kiss";
+    if (g.includes("teddy") || g.includes("🧸")) return "cuddle";
+    if (g.includes("rose") || g.includes("🌹") || g.includes("ring") || g.includes("💍")) return "heartbeat";
   }
   if (dec.carePing?.label) {
     const lbl = String(dec.carePing.label).toLowerCase();
     if (lbl.includes("hug") || lbl.includes("cuddle") || lbl.includes("saath")) return "hug";
     if (lbl.includes("pappi") || lbl.includes("kiss")) return "kiss";
+    if (lbl.includes("chocolate")) return "chocolate_melt";
+    if (lbl.includes("honey")) return "honey_drip";
+  }
+  if (typeof dec.text === "string" && dec.text.trim()) {
+    return detectIntimateFxFromText(dec.text);
   }
   return "";
 }
+
+export const SYMBOLIC_INTERACTIVE_SCENES = [
+  {
+    id: "choc_honey_dip",
+    category: "chocolate",
+    icon: "🍫🍯",
+    title: "Chocolate & Honey Dip",
+    subtitle: "Velvet chocolate gliding softly into warm golden honey",
+    defaultCaption: "Chocolate & Honey jab saath milte hain to har faasla pighal jata hai 🍫🍯✨",
+    peakLabel: "Golden Melt Unison! ✨",
+    fx: "honey_drip"
+  },
+  {
+    id: "honey_jar_swirl",
+    category: "chocolate",
+    icon: "🍯✨",
+    title: "Honey Jar & Dipper",
+    subtitle: "Golden dipper swirling gently inside glowing amber honey",
+    defaultCaption: "Mere Honey ke liye shehad jaisa garam aur meetha ehsaas 🍯💛",
+    peakLabel: "Warm Honey Glow! 💛",
+    fx: "honey_drip"
+  },
+  {
+    id: "strawberry_fondue",
+    category: "chocolate",
+    icon: "🍓🍫",
+    title: "Strawberry Velvet Fondue",
+    subtitle: "Sweet strawberry dipping smoothly into melted cocoa silk",
+    defaultCaption: "Meri sweet strawberry aur tumhari velvet chocolate — perfect match 🍓🍫",
+    peakLabel: "Velvet Cocoa Bliss! 🍓",
+    fx: "chocolate_melt"
+  },
+  {
+    id: "heart_lock_key",
+    category: "chocolate",
+    icon: "🗝️💖",
+    title: "Heart Lock & Key",
+    subtitle: "Rose-gold key fitting softly into a jeweled velvet lock",
+    defaultCaption: "Mere dil ke taale ki sirf ek hi pyari chaabi ho tum 🗝️💖✨",
+    peakLabel: "Dil Unlock Ho Gaya! 💖",
+    fx: "heartbeat"
+  },
+  {
+    id: "cartoon_hug",
+    category: "cartoon",
+    icon: "🫂💖",
+    title: "Cartoon Warm Hug",
+    subtitle: "Two cute blushing hearts wrapping into a warm embrace",
+    defaultCaption: "Aankhein band karo, yeh pyari si tight hug sirf tumhare liye hai 🫂💖",
+    peakLabel: "Warm Hug Unison! 🫂",
+    fx: "hug"
+  },
+  {
+    id: "cartoon_kiss",
+    category: "cartoon",
+    icon: "😘💋",
+    title: "Sweet Cheek Kiss",
+    subtitle: "Cute blushing cartoon leaning in for a sweet loving kiss",
+    defaultCaption: "Door se bheji hui meethi si pyar bhari pappi sirf mere jaan ke liye 😘💋",
+    peakLabel: "Sweet Kiss Bloom! 💋",
+    fx: "kiss"
+  },
+  {
+    id: "cartoon_cuddle",
+    category: "cartoon",
+    icon: "🧸💞",
+    title: "Blushing Cuddle",
+    subtitle: "Two cozy cartoon partners snuggling closer under warm glow",
+    defaultCaption: "Aaj bas tumhare paas simat kar bina kuch bole sukoon chahiye 🧸💞",
+    peakLabel: "Cozy Cuddle Glow! 🧸",
+    fx: "cuddle"
+  },
+  {
+    id: "cartoon_handhold",
+    category: "cartoon",
+    icon: "🤝✨",
+    title: "Hand-in-Hand Glow",
+    subtitle: "Two cute hands reaching across distance until fingers clasp",
+    defaultCaption: "Faaslay jitne bhi hon, mera haath hamesha tumhare haath mein hai 🤝💖",
+    peakLabel: "Forever Linked! 🤝",
+    fx: "handhold"
+  }
+];
+
+export function clampSymbolicProgress(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+export function computeSymbolicMotionMetrics(progress = 0) {
+  const p = clampSymbolicProgress(progress);
+  const approach = clampSymbolicProgress(p / 0.35);
+  const immersion = clampSymbolicProgress((p - 0.25) / 0.65);
+  const peakIntensity = clampSymbolicProgress((p - 0.78) / 0.22);
+  const isPeak = p >= 0.96;
+  const percent = Math.round(p * 100);
+  return { p, approach, immersion, peakIntensity, isPeak, percent };
+}
+
+export function stepSymbolicHoldProgress(progress = 0, isHolding = false, dtMs = 16, restTarget = 0.16) {
+  const p = clampSymbolicProgress(progress);
+  const stepSec = Math.max(0.004, Math.min(0.06, Number(dtMs || 16) / 1000));
+  if (isHolding) {
+    const rate = 0.56 + 0.22 * Math.sin(p * Math.PI);
+    return clampSymbolicProgress(p + rate * stepSec);
+  }
+  const rest = clampSymbolicProgress(restTarget);
+  if (p >= 0.96) return 1;
+  if (p <= rest) return rest;
+  return clampSymbolicProgress(Math.max(rest, p - 0.68 * stepSec));
+}
+
+export function stepSymbolicSpring(state = { value: 0.2, velocity: 0 }, target = 0.2, dtMs = 16) {
+  const cur = clampSymbolicProgress(state?.value ?? 0.2);
+  const vel = Number.isFinite(Number(state?.velocity)) ? Number(state.velocity) : 0;
+  const goal = clampSymbolicProgress(target);
+  const dt = Math.max(0.004, Math.min(0.05, Number(dtMs || 16) / 1000));
+  const stiffness = 155;
+  const damping = 22;
+  const accel = (goal - cur) * stiffness - vel * damping;
+  let nextVel = vel + accel * dt;
+  let nextVal = cur + nextVel * dt;
+  if (nextVal < 0) {
+    nextVal = 0;
+    nextVel = 0;
+  } else if (nextVal > 1) {
+    nextVal = 1;
+    nextVel = 0;
+  }
+  if (Math.abs(goal - nextVal) < 0.0015 && Math.abs(nextVel) < 0.004) {
+    return { value: goal, velocity: 0 };
+  }
+  return { value: nextVal, velocity: nextVel };
+}
+
+export function createSymbolicSyncId(nowMs = Date.now(), rand = Math.random()) {
+  const t = Math.max(0, Math.floor(Number(nowMs) || Date.now())).toString(36);
+  const r = Math.floor(Math.max(0, Math.min(0.999999, Number(rand) || 0)) * 1679616)
+    .toString(36)
+    .padStart(4, "0");
+  return `sym_${t}_${r}`;
+}
+
+export function buildSymbolicCardPayload({
+  sceneId = "choc_honey_dip",
+  caption = "",
+  veil = false,
+  syncId = ""
+} = {}) {
+  const scene = SYMBOLIC_INTERACTIVE_SCENES.find(s => s.id === sceneId) || SYMBOLIC_INTERACTIVE_SCENES[0];
+  const cleanCaption = String(caption || "").trim().slice(0, 180) || scene.defaultCaption;
+  const cleanSyncId = String(syncId || "").trim().slice(0, 40) || createSymbolicSyncId();
+  return {
+    sceneId: scene.id,
+    category: scene.category,
+    syncId: cleanSyncId,
+    icon: scene.icon,
+    title: scene.title,
+    subtitle: scene.subtitle,
+    peakLabel: scene.peakLabel,
+    caption: cleanCaption,
+    veil: Boolean(veil),
+    fx: scene.fx
+  };
+}
+
+export function normalizeChocolateLiveSyncPayload(raw = {}, fallbackUid = "") {
+  if (!raw || typeof raw !== "object") return null;
+  const syncId = String(raw.syncId || "").trim().slice(0, 48);
+  if (!syncId) return null;
+  const scene = SYMBOLIC_INTERACTIVE_SCENES.find(s => s.id === raw.sceneId) || SYMBOLIC_INTERACTIVE_SCENES[0];
+  const progress = clampSymbolicProgress(raw.progress);
+  const ts = Number(raw.ts || 0);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  return {
+    syncId,
+    sceneId: scene.id,
+    progress,
+    holding: Boolean(raw.holding),
+    stageOpen: Boolean(raw.stageOpen),
+    isPeak: Boolean(raw.isPeak) || progress >= 0.96,
+    actorUid: String(raw.actorUid || fallbackUid || "").trim(),
+    ts
+  };
+}
+
+export function shouldApplyChocolateLiveSync(packet, myUid = "", lastSeenTs = 0, nowMs = Date.now(), maxAgeMs = 45000) {
+  if (!packet || !packet.syncId || !packet.ts) return false;
+  if (myUid && packet.actorUid === myUid) return false;
+  if (packet.ts <= Number(lastSeenTs || 0)) return false;
+  if (nowMs - packet.ts > maxAgeMs) return false;
+  return true;
+}
+
+export function shouldEmitChocolateLiveSync(lastEmitAt = 0, nowMs = Date.now(), forceFlush = false, throttleMs = 110) {
+  if (forceFlush) return true;
+  return nowMs - Number(lastEmitAt || 0) >= throttleMs;
+}
+
+export const MOOD_DEFS = [
+  { key: "romantic", e: "🥰", l: "Romantic", s: "mood_romantic", tone: "#e11d74", soft: "#ff85b3", deep: "#320b1f", altDeep: "#180612" },
+  { key: "happy", e: "😊", l: "Happy", s: "mood_happy", tone: "#ea580c", soft: "#fbbf24", deep: "#2e1606", altDeep: "#160c04" },
+  { key: "miss", e: "🥺", l: "Miss U", s: "mood_miss", tone: "#9333ea", soft: "#d8b4fe", deep: "#220f38", altDeep: "#11071e" },
+  { key: "sleepy", e: "😴", l: "Sleepy", s: "mood_sleepy", tone: "#4f46e5", soft: "#a5b4fc", deep: "#131738", altDeep: "#090b1d" },
+  { key: "hungry", e: "😋", l: "Hungry", s: "mood_hungry", tone: "#d97706", soft: "#fdba74", deep: "#2f1508", altDeep: "#170b05" },
+  { key: "angry", e: "😡", l: "Angry", s: "mood_angry", tone: "#dc2626", soft: "#fca5a5", deep: "#33080e", altDeep: "#170508" },
+  { key: "sad", e: "😢", l: "Sad", s: "mood_sad", tone: "#0284c7", soft: "#7dd3fc", deep: "#0c2036", altDeep: "#06111c" },
+  { key: "busy", e: "💼", l: "Busy", s: "mood_busy", tone: "#0d9488", soft: "#5eead4", deep: "#092622", altDeep: "#051412" },
+  { key: "excited", e: "🤩", l: "Excited", s: "mood_excited", tone: "#c026d3", soft: "#f0abfc", deep: "#2b0936", altDeep: "#15051d" },
+  { key: "sick", e: "🤒", l: "Sick", s: "mood_sick", tone: "#65a30d", soft: "#bef264", deep: "#1b2408", altDeep: "#0e1305" },
+  { key: "shy", e: "🙈", l: "Shy", s: "mood_shy", tone: "#db2777", soft: "#f9a8d4", deep: "#2e0d20", altDeep: "#170711" },
+  { key: "kissy", e: "😘", l: "Kissy", s: "mood_kissy", tone: "#be123c", soft: "#fda4af", deep: "#360717", altDeep: "#1a040c" },
+  { key: "moody", e: "🖤", l: "Moody", s: "mood_moody", tone: "#9f1239", soft: "#fda4af", deep: "#1c1016", altDeep: "#0c080b" },
+  { key: "night", e: "🌙", l: "Night Vibe", s: "mood_night", tone: "#0891b2", soft: "#67e8f9", deep: "#06202a", altDeep: "#031117" },
+  { key: "cozy", e: "🧸", l: "Cozy", s: "mood_cozy", tone: "#b45309", soft: "#fcd34d", deep: "#271810", altDeep: "#130b07" },
+  { key: "royal", e: "👑", l: "Royal", s: "mood_royal", tone: "#b45309", soft: "#f3d27a", deep: "#231036", altDeep: "#11071e" }
+];
+
+export const MOOD_SOUND_SPECS = {
+  mood_romantic: { label: "Velvet Harp", wave: "sine", notes: [440, 554.37, 659.25, 880], step: 0.11, dur: 0.55, gain: 0.16 },
+  mood_happy: { label: "Sunlit Marimba", wave: "triangle", notes: [523.25, 659.25, 783.99, 1046.5], step: 0.085, dur: 0.36, gain: 0.17 },
+  mood_miss: { label: "Wistful Sigh", wave: "sine", notes: [493.88, 440, 392, 587.33], step: 0.14, dur: 0.62, gain: 0.15 },
+  mood_sleepy: { label: "Dream Lullaby", wave: "sine", notes: [293.66, 369.99, 440, 369.99], step: 0.18, dur: 0.72, gain: 0.13 },
+  mood_hungry: { label: "Playful Pluck", wave: "triangle", notes: [392, 523.25, 440, 659.25], step: 0.09, dur: 0.32, gain: 0.16 },
+  mood_angry: { label: "Crisp Ember", wave: "sawtooth", notes: [220, 196, 164.81], step: 0.09, dur: 0.3, gain: 0.11 },
+  mood_sad: { label: "Soft Raindrop", wave: "sine", notes: [440, 349.23, 329.63], step: 0.16, dur: 0.68, gain: 0.14 },
+  mood_busy: { label: "Minimal Focus Bell", wave: "sine", notes: [587.33, 880], step: 0.11, dur: 0.38, gain: 0.14 },
+  mood_excited: { label: "Sparkle Burst", wave: "triangle", notes: [523.25, 659.25, 783.99, 987.77, 1174.66], step: 0.07, dur: 0.38, gain: 0.16 },
+  mood_sick: { label: "Warm Blanket Hum", wave: "sine", notes: [329.63, 392, 493.88], step: 0.17, dur: 0.65, gain: 0.13 },
+  mood_shy: { label: "Blush Flutter", wave: "sine", notes: [659.25, 739.99, 880, 739.99], step: 0.095, dur: 0.42, gain: 0.14 },
+  mood_kissy: { label: "Sweet Kiss Chime", wave: "sine", notes: [880, 698.46, 987.77, 1174.66], step: 0.085, dur: 0.4, gain: 0.15 },
+  mood_moody: { label: "Velvet Minor", wave: "triangle", notes: [261.63, 311.13, 392], step: 0.15, dur: 0.6, gain: 0.14 },
+  mood_night: { label: "Celesta Starlight", wave: "sine", notes: [659.25, 783.99, 987.77, 1318.51], step: 0.12, dur: 0.58, gain: 0.14 },
+  mood_cozy: { label: "Hearth Acoustic", wave: "triangle", notes: [349.23, 440, 523.25, 659.25], step: 0.13, dur: 0.52, gain: 0.15 },
+  mood_royal: { label: "Golden Crown Triad", wave: "triangle", notes: [392, 493.88, 587.33, 783.99], step: 0.105, dur: 0.56, gain: 0.17 }
+};
+
+export function getMoodSoundSpec(moodOrSoundKey = "") {
+  const clean = String(moodOrSoundKey || "").trim();
+  if (!clean) return MOOD_SOUND_SPECS.mood_romantic;
+  if (MOOD_SOUND_SPECS[clean]) return MOOD_SOUND_SPECS[clean];
+  const prefixed = clean.startsWith("mood_") ? clean : `mood_${clean}`;
+  return MOOD_SOUND_SPECS[prefixed] || null;
+}
+
+const BASE_THEME_PROFILES = {
+  "default": {
+    key: "default",
+    label: "🌸 Classic Silk",
+    darkCanvasA: "#160a14",
+    darkCanvasB: "#251120",
+    lightCanvasA: "#fff5f8",
+    lightCanvasB: "#fce7f0",
+    accentMix: "#e8a89a",
+    isDarkBias: false
+  },
+  "midnight-velvet": {
+    key: "midnight-velvet",
+    label: "🖤 Midnight Velvet",
+    darkCanvasA: "#0e0812",
+    darkCanvasB: "#1c1024",
+    lightCanvasA: "#f6f0fa",
+    lightCanvasB: "#eae0f5",
+    accentMix: "#e6c27a",
+    isDarkBias: true
+  },
+  "rose-gold": {
+    key: "rose-gold",
+    label: "✨ Rose Gold",
+    darkCanvasA: "#1a0e10",
+    darkCanvasB: "#2d181b",
+    lightCanvasA: "#fff6f3",
+    lightCanvasB: "#f9e0d8",
+    accentMix: "#e8a89a",
+    isDarkBias: false
+  },
+  "crimson-silk": {
+    key: "crimson-silk",
+    label: "🌹 Crimson Silk",
+    darkCanvasA: "#1a060b",
+    darkCanvasB: "#360b16",
+    lightCanvasA: "#fff2f4",
+    lightCanvasB: "#fcdde4",
+    accentMix: "#fb7185",
+    isDarkBias: true
+  }
+};
+
+function hexToRgbTuple(hex = "#d9467a") {
+  const clean = String(hex || "").replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [217, 70, 122];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16)
+  ];
+}
+
+function mixHex(hexA, hexB, weightB = 0.5) {
+  const w = Math.max(0, Math.min(1, Number(weightB) || 0));
+  const [r1, g1, b1] = hexToRgbTuple(hexA);
+  const [r2, g2, b2] = hexToRgbTuple(hexB);
+  const r = Math.round(r1 + (r2 - r1) * w);
+  const g = Math.round(g1 + (g2 - g1) * w);
+  const b = Math.round(b1 + (b2 - b1) * w);
+  return `#${[r, g, b].map(v => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function rgbaFromHex(hex, alpha = 0.5) {
+  const [r, g, b] = hexToRgbTuple(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+}
+
+export function buildMoodThemeMatrix() {
+  const matrix = {};
+  for (const baseKey of Object.keys(BASE_THEME_PROFILES)) {
+    const base = BASE_THEME_PROFILES[baseKey];
+    for (const mood of MOOD_DEFS) {
+      const id = `${baseKey}::${mood.key}`;
+      const darkCanvasTop = mixHex(base.darkCanvasA, mood.altDeep, 0.52);
+      const darkCanvasBot = mixHex(base.darkCanvasB, mood.deep, 0.58);
+      const darkSurface = mixHex(darkCanvasBot, "#261829", 0.42);
+      const darkElevated = mixHex(darkSurface, "#352238", 0.35);
+      const darkAccent = mixHex(mood.soft, base.accentMix, 0.38);
+      const darkSentA = mixHex(mood.tone, base.accentMix, baseKey === "rose-gold" ? 0.25 : 0.14);
+      const darkSentB = mixHex(mood.deep, mood.tone, 0.55);
+
+      const lightCanvasTop = mixHex(base.lightCanvasA, mood.soft, 0.16);
+      const lightCanvasBot = mixHex(base.lightCanvasB, mood.soft, 0.28);
+      const lightSurface = "#ffffff";
+      const lightAccent = mixHex(mood.tone, baseKey === "rose-gold" ? "#a94f4f" : mood.tone, 0.35);
+      const lightSentA = mixHex(mood.soft, mood.tone, 0.42);
+      const lightSentB = lightAccent;
+
+      matrix[id] = {
+        id,
+        baseTheme: baseKey,
+        moodKey: mood.key,
+        moodLabel: mood.l,
+        moodEmoji: mood.e,
+        soundKey: mood.s,
+        dark: {
+          "--theme-canvas": `linear-gradient(165deg, ${darkCanvasTop} 0%, ${darkCanvasBot} 100%)`,
+          "--theme-surface": darkSurface,
+          "--theme-elevated": darkElevated,
+          "--theme-hdr": rgbaFromHex(darkSurface, 0.88),
+          "--theme-dock": rgbaFromHex(darkCanvasTop, 0.92),
+          "--theme-hdr-border": rgbaFromHex(darkAccent, 0.28),
+          "--theme-hdr-title": mixHex(darkAccent, "#f8edf1", 0.32),
+          "--theme-accent": darkAccent,
+          "--theme-accent-strong": lightAccent,
+          "--theme-sent": `linear-gradient(135deg, ${darkSentA}, ${darkSentB})`,
+          "--theme-sent-text": "#fff8fb",
+          "--theme-recv": rgbaFromHex(darkSurface, 0.94),
+          "--theme-recv-text": "#f6e9ec",
+          "--theme-recv-border": rgbaFromHex(darkAccent, 0.24),
+          "--theme-input-wrap": rgbaFromHex(darkElevated, 0.9),
+          "--theme-input-border": rgbaFromHex(darkAccent, 0.34),
+          "--theme-pill-bg": rgbaFromHex(darkElevated, 0.92),
+          "--theme-pill-text": mixHex(darkAccent, "#f9eef2", 0.35),
+          "--theme-wall-color": darkAccent,
+          "--theme-wall-opacity": "0.12",
+          "--glow-a": rgbaFromHex(darkAccent, 0.85),
+          "--glow-b": rgbaFromHex(mood.soft, 0.72),
+          "--glow-c": rgbaFromHex(base.accentMix, 0.82)
+        },
+        light: {
+          "--theme-canvas": `linear-gradient(165deg, ${lightCanvasTop} 0%, ${lightCanvasBot} 100%)`,
+          "--theme-surface": lightSurface,
+          "--theme-elevated": mixHex("#ffffff", lightCanvasTop, 0.55),
+          "--theme-hdr": rgbaFromHex("#ffffff", 0.90),
+          "--theme-dock": rgbaFromHex("#ffffff", 0.92),
+          "--theme-hdr-border": rgbaFromHex(lightAccent, 0.26),
+          "--theme-hdr-title": mixHex(lightAccent, "#2c1120", 0.28),
+          "--theme-accent": lightAccent,
+          "--theme-accent-strong": lightAccent,
+          "--theme-sent": `linear-gradient(135deg, ${lightSentA}, ${lightSentB})`,
+          "--theme-sent-text": "#ffffff",
+          "--theme-recv": "rgba(255, 255, 255, 0.95)",
+          "--theme-recv-text": "#2a1721",
+          "--theme-recv-border": rgbaFromHex(lightAccent, 0.24),
+          "--theme-input-wrap": mixHex("#ffffff", lightCanvasTop, 0.72),
+          "--theme-input-border": rgbaFromHex(lightAccent, 0.34),
+          "--theme-pill-bg": mixHex("#ffffff", lightCanvasTop, 0.6),
+          "--theme-pill-text": mixHex(lightAccent, "#2c1120", 0.25),
+          "--theme-wall-color": lightAccent,
+          "--theme-wall-opacity": "0.13",
+          "--glow-a": rgbaFromHex(lightAccent, 0.72),
+          "--glow-b": rgbaFromHex(mood.soft, 0.86),
+          "--glow-c": rgbaFromHex(base.accentMix, 0.76)
+        }
+      };
+    }
+  }
+  return matrix;
+}
+
+export const MOOD_THEME_MATRIX = buildMoodThemeMatrix();
+
+export function resolveMoodThemeTokens(baseTheme = "midnight-velvet", moodKey = "romantic", isDark = true) {
+  const safeBase = BASE_THEME_PROFILES[baseTheme] ? baseTheme : "midnight-velvet";
+  const safeMood = MOOD_DEFS.some(m => m.key === moodKey) ? moodKey : "romantic";
+  const entry = MOOD_THEME_MATRIX[`${safeBase}::${safeMood}`];
+  return isDark ? entry.dark : entry.light;
+}
+
+export function normalizeAtmosphereSyncPayload(raw = {}, fallbackUid = "") {
+  if (!raw || typeof raw !== "object") return null;
+  const at = Number(raw.at || 0);
+  if (!Number.isFinite(at) || at <= 0) return null;
+  const moodKey = MOOD_DEFS.some(m => m.key === raw.moodKey) ? raw.moodKey : "";
+  const luxuryTheme = LUXURY_THEMES.some(t => t.key === raw.luxuryTheme) ? raw.luxuryTheme : "";
+  if (!moodKey && !luxuryTheme) return null;
+  return {
+    moodKey,
+    moodText: String(raw.moodText || "").trim().slice(0, 40),
+    luxuryTheme: luxuryTheme || "midnight-velvet",
+    by: String(raw.by || fallbackUid || "").trim(),
+    syncEnabled: raw.syncEnabled !== false,
+    at
+  };
+}
+
+export function shouldApplyAtmosphereSync(packet, myUid = "", lastAppliedAt = 0) {
+  if (!packet || !packet.at) return false;
+  if (packet.syncEnabled === false) return false;
+  if (myUid && packet.by === myUid) return false;
+  return packet.at > Number(lastAppliedAt || 0);
+}
+
+export const ROMANTIC_WALLPAPER_ITEMS = [
+  { text: "Janan loves Mino 💕", size: "bg-big" },
+  { text: "Mino loves Janan ❤️", size: "bg-big" },
+  { text: "Zargoo 🥰", size: "bg-med" },
+  { text: "Meri Duniya 🌙", size: "bg-med" },
+  { text: "Jwandun 🧸", size: "bg-small" },
+  { text: "Mama 🌸", size: "bg-med" },
+  { text: "Dil Ki Dhadkan 💓", size: "bg-med" },
+  { text: "Kachocho 🐻", size: "bg-small" },
+  { text: "Katoto ✨", size: "bg-small" },
+  { text: "Chand Si Janan ✨", size: "bg-med" },
+  { text: "Zra Sar 😘", size: "bg-med" },
+  { text: "Ruh Ka Sukoon 🤍", size: "bg-small" },
+  { text: "Love 💖", size: "bg-big" },
+  { text: "Bacha 💕", size: "bg-small" },
+  { text: "Qalb-e-Janan 💖", size: "bg-med" },
+  { text: "Kachocha ❤️", size: "bg-med" },
+  { text: "Sqaman 💕", size: "bg-small" },
+  { text: "Humsafar 🌸", size: "bg-med" },
+  { text: "Jan 💖", size: "bg-big" },
+  { text: "Mino ❤️", size: "bg-big" },
+  { text: "Noor-e-Nazar 💫", size: "bg-small" },
+  { text: "جاناں ❤️", size: "bg-big" },
+  { text: "مینو 💕", size: "bg-big" },
+  { text: "زما ژوند 🌸", size: "bg-med" },
+  { text: "زما زړه 💖", size: "bg-med" },
+  { text: "چن ماہی 🌙", size: "bg-small" },
+  { text: "سوھنا یار 🥰", size: "bg-small" },
+  { text: "میری جان 💘", size: "bg-big" },
+  { text: "زما جانانه 🌹", size: "bg-small" },
+  { text: "تاسو زما هر څه یئ 🌷", size: "bg-small" },
+  { text: "ہمیشہ ساتھ ♾️", size: "bg-small" },
+  { text: "میرا ڈھولن 💞", size: "bg-small" },
+  { text: "Janan & Mino 💖", size: "bg-med" },
+  { text: "Mino & Janan Forever ♾️", size: "bg-med" },
+  { text: "رب راکھا 🤲", size: "bg-small" },
+  { text: "Sweet Mino 🍯", size: "bg-small" }
+];
+
+
+
+
 

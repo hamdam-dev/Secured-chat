@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content, viewport-fit=cover">
     <title>My Notes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Dancing+Script:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="moods.css">
     <link rel="stylesheet" href="chat.css">
@@ -57,40 +60,65 @@
     <div id="chat-screen" style="display: none;">
         <div id="love-background"></div>
 
-        <header id="main-header">
-            <div class="header-left" id="normal-hdr-left">
-                <button class="dp-wrap" id="dp-tap-btn" type="button" aria-label="View profile photo" title="DP Dekhein">
-                    <img id="header-dp" src="dp.png" alt="DP" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3Ctext x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-size=%2228%22%3E%F0%9F%92%96%3C/text%3E%3C/svg%3E'">
-                    <span id="dp-online-dot"></span>
-                </button>
-                <div class="header-title-col">
-                    <h3 id="chat-header-title">Janan & Mino</h3>
-                    <span id="partner-status">Offline</span>
-                    <span id="mood-status-line"></span>
-                </div>
+        <nav id="thumb-nav-dock" class="thumb-nav-dock" aria-label="Sanctuary navigation">
+            <div class="rail-brand-block">
+                <div class="rail-brand-title">Janan &amp; Mino</div>
+                <div class="rail-brand-sub">Private Velvet Sanctuary</div>
             </div>
+            <button type="button" class="dock-nav-btn active" id="dock-chat-btn" data-dock-tab="chat" aria-label="Chat stream">
+                <span class="dock-ico" aria-hidden="true">💬</span>
+                <span class="dock-lbl">Chat</span>
+            </button>
+            <button type="button" class="dock-nav-btn" id="care-studio-btn" data-dock-tab="care" aria-label="Care pings, cards and sealed letters">
+                <span class="dock-ico" aria-hidden="true">💌</span>
+                <span class="dock-lbl">Care</span>
+            </button>
+            <button type="button" class="dock-nav-btn" id="games-btn" data-dock-tab="games" aria-label="Couple games">
+                <span class="dock-ico" aria-hidden="true">🎮</span>
+                <span class="dock-lbl">Games</span>
+            </button>
+            <button type="button" class="dock-nav-btn" id="dock-choc-btn" data-dock-tab="choc" aria-label="Chocolate, Honey and Hug animations">
+                <span class="dock-ico" aria-hidden="true">🍫</span>
+                <span class="dock-lbl">Choc</span>
+            </button>
+            <button type="button" class="dock-nav-btn" id="more-menu-btn" data-dock-tab="hub" aria-label="Vault and More options">
+                <span class="dock-ico" aria-hidden="true">☰</span>
+                <span class="dock-lbl">Vault</span>
+            </button>
+        </nav>
 
-            <div class="header-right" id="normal-hdr-right">
-                <button class="hdr-pill-btn" id="care-studio-btn" type="button" aria-label="Care pings, cards and sealed letters" title="Care & Khat">💌</button>
-                <button class="hdr-pill-btn" id="games-btn" type="button" aria-label="Couple games" title="Couple Games">🎮</button>
-                <button class="hdr-pill-btn" id="mood-btn" type="button" aria-label="Mood, status and theme" title="Mood & Status">😌</button>
-                <button class="hdr-pill-btn" id="call-menu-btn" type="button" aria-label="Call options" title="Call">📞</button>
-                <button class="hdr-pill-btn" id="love-pulse-btn" type="button" aria-label="Send miss you pulse" title="Miss You">💓</button>
-                <button class="hdr-pill-btn" id="hide-btn" type="button" aria-label="Quick hide to notes" title="Quick Hide">🙈</button>
-                <button class="hdr-pill-btn" id="more-menu-btn" type="button" aria-label="More options" title="Options">⋮</button>
-            </div>
+        <div class="chat-stage-col">
+            <header id="main-header">
+                <div class="header-left" id="normal-hdr-left">
+                    <button class="dp-wrap" id="dp-tap-btn" type="button" aria-label="View profile photo" title="DP Dekhein">
+                        <img id="header-dp" src="dp.png" alt="DP" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3Ctext x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-size=%2228%22%3E%F0%9F%92%96%3C/text%3E%3C/svg%3E'">
+                        <span id="dp-online-dot"></span>
+                    </button>
+                    <div class="header-title-col">
+                        <h3 id="chat-header-title">Janan &amp; Mino</h3>
+                        <span id="partner-status">Offline</span>
+                        <span id="mood-status-line"></span>
+                    </div>
+                </div>
 
-            <div id="selection-bar">
-                <div class="sel-left">
-                    <button class="sel-btn" id="cancel-select-btn" type="button" aria-label="Cancel selection">✕</button>
-                    <span id="selected-count">0 selected</span>
+                <div class="header-right" id="normal-hdr-right">
+                    <button class="hdr-pill-btn" id="love-pulse-btn" type="button" aria-label="Send miss you pulse" title="Miss You">💓</button>
+                    <button class="hdr-pill-btn" id="call-menu-btn" type="button" aria-label="Call options" title="Call">📞</button>
+                    <button class="hdr-pill-btn" id="mood-btn" type="button" aria-label="Mood, sound and 64 themes" title="Mood & Themes">😌</button>
+                    <button class="hdr-pill-btn" id="hide-btn" type="button" aria-label="Quick hide to notes" title="Quick Hide">🙈</button>
                 </div>
-                <div class="sel-actions">
-                    <button class="sel-btn" id="copy-selected-btn" type="button">📋 Copy</button>
-                    <button class="sel-btn danger" id="delete-selected-btn" type="button">🗑️ Delete</button>
+
+                <div id="selection-bar">
+                    <div class="sel-left">
+                        <button class="sel-btn" id="cancel-select-btn" type="button" aria-label="Cancel selection">✕</button>
+                        <span id="selected-count">0 selected</span>
+                    </div>
+                    <div class="sel-actions">
+                        <button class="sel-btn" id="copy-selected-btn" type="button">📋 Copy</button>
+                        <button class="sel-btn danger" id="delete-selected-btn" type="button">🗑️ Delete</button>
+                    </div>
                 </div>
-            </div>
-        </header>
+            </header>
 
         <div id="pinned-msg-bar" style="display:none;">
             <button type="button" id="pinned-jump-btn" class="pinned-jump-btn">
@@ -196,6 +224,45 @@
             <button type="button" class="quick-reply-chip" data-qr="Love you hamesha ❤️">❤️ Love you</button>
         </div>
 
+        <div id="quick-chocolate-bar" class="quick-chocolate-bar" style="display:none;" role="region" aria-label="Chocolate & Romantic Animations Bar">
+            <div class="choc-bar-head">
+                <div class="choc-bar-tabs" role="tablist" aria-label="Chocolate and Romantic categories">
+                    <button type="button" class="choc-tab-btn active" data-choc-tab="chocolate" role="tab" aria-selected="true">🍫 Honey</button>
+                    <button type="button" class="choc-tab-btn" data-choc-tab="cartoon" role="tab" aria-selected="false">🫂 Hug/Kiss</button>
+                    <button type="button" class="choc-tab-btn" data-choc-tab="cards" role="tab" aria-selected="false">✨ Cards/FX</button>
+                </div>
+                <button type="button" class="choc-close-btn" id="close-choc-bar-btn" aria-label="Close Chocolate Bar">✕</button>
+            </div>
+            <div id="choc-scenes-pane" class="choc-pane active">
+                <div class="symbolic-scene-grid choc-bar-scene-grid" id="symbolic-scene-grid"></div>
+                <div class="symbolic-studio-preview" id="symbolic-studio-preview"></div>
+                <div class="choc-bar-composer">
+                    <input type="text" id="symbolic-caption-input" class="game-inline-input" placeholder="Apni pyari feeling ya Chocolate & Honey line likhein..." maxlength="180" aria-label="Symbolic animation caption">
+                    <div class="choc-bar-actions">
+                        <button type="button" id="symbolic-veil-btn" class="game-mini-btn" aria-pressed="false">🫣 Veil</button>
+                        <button type="button" id="launch-symbolic-live-btn" class="game-mini-btn choc-live-btn">🟢 Go Live</button>
+                        <button type="button" id="send-symbolic-card-btn" class="game-mini-btn active">💌 Send</button>
+                    </div>
+                </div>
+            </div>
+            <div id="choc-cards-fx-pane" class="choc-pane" style="display:none;">
+                <div class="care-head-inline">
+                    <span class="care-section-title">🍫 Cute Codeword Cards</span>
+                    <button type="button" id="codeword-veil-btn" class="game-mini-btn" aria-pressed="false">🫣 Veil: Off</button>
+                </div>
+                <div class="codeword-preset-grid" id="codeword-preset-grid"></div>
+                <div class="game-inline-reply">
+                    <input type="text" id="codeword-note-input" class="game-inline-input" placeholder="Apna secret codeword message likhein (optional)..." maxlength="180" aria-label="Codeword card note">
+                    <button type="button" id="send-codeword-card-btn" class="game-mini-btn active">💖 Send</button>
+                </div>
+                <div class="care-head-inline" style="margin-top:8px;">
+                    <span class="care-section-title">💞 12 Pyare Intimate FX</span>
+                    <button type="button" id="closeness-preview-toggle" class="game-mini-btn" aria-pressed="false">👁️ Preview: Off</button>
+                </div>
+                <div class="closeness-fx-grid" id="closeness-fx-grid"></div>
+            </div>
+        </div>
+
         <div id="input-area">
             <input type="file" id="photo-input" accept="image/*">
             <input type="file" id="camera-input" accept="image/*" capture="environment">
@@ -225,6 +292,7 @@
                 <textarea id="message-input" rows="1" placeholder="Message..." aria-label="Message input"></textarea>
             </div>
             <button id="send-btn" type="button" aria-label="Send message">➤</button>
+            </div>
         </div>
     </div>
 
@@ -1162,8 +1230,18 @@
     <div class="modal-backdrop" id="mood-modal">
         <div class="modal-card care-sheet-card">
             <div class="care-sheet-head">
-                <h4>Mood, Night Vibe & Themes ✨</h4>
+                <h4>64 Mood Themes, Sounds &amp; Live Sync ✨</h4>
                 <button class="ep-close-btn" id="close-mood-btn" type="button" aria-label="Close">✕</button>
+            </div>
+            <div class="mood-sync-card">
+                <div class="mood-sync-info">
+                    <span class="mood-sync-title">🔄 Two-Way Live Mood &amp; Theme Sync</span>
+                    <span id="mood-sync-live-label" class="mood-sync-sub">Jo aap ya partner select karenge dono screens par live dikhega</span>
+                </div>
+                <label class="mood-sync-switch">
+                    <input type="checkbox" id="mood-live-sync-toggle" checked aria-label="Live sync mood and theme with partner">
+                    <span>Live</span>
+                </label>
             </div>
             <div class="care-section-title">Quick Activity Status</div>
             <div class="activity-chip-row" id="activity-status-row">
@@ -1173,42 +1251,24 @@
                 <button type="button" class="mood-item" data-act="💼 Busy">💼 Busy</button>
                 <button type="button" class="mood-item" data-act="">Clear Status</button>
             </div>
-            <div class="care-section-title">🌡️ Aaj Ka Night Mood & Desire Meter</div>
+            <div class="care-section-title">🌡️ Aaj Ka Night Mood &amp; Desire Meter</div>
             <div class="activity-chip-row" id="desire-meter-row"></div>
-            <div class="care-section-title">🎨 Chat Luxury Theme</div>
+            <div class="care-section-title">🎨 Base Luxury Palette (4 Themes × 16 Moods = 64 Themes)</div>
             <div class="activity-chip-row" id="luxury-theme-row"></div>
-            <div class="care-section-title">Daily Mood</div>
+            <div class="care-section-title">🎵 Daily Mood (16 Themes + 16 Unique Sounds)</div>
             <div class="mood-grid" id="mood-grid"></div>
-            <button class="modal-btn" id="reset-mood-theme-btn" type="button">🌸 Default Theme Wapas</button>
+            <button class="modal-btn" id="reset-mood-theme-btn" type="button">🖤 Midnight Velvet Default Wapas</button>
         </div>
     </div>
 
     <div class="modal-backdrop" id="gift-modal">
         <div class="modal-card care-sheet-card">
             <div class="care-sheet-head">
-                <h4>Codeword Cards, Love FX & Gifts 🍫</h4>
+                <h4>🎁 Pyare Gifts Bhejein</h4>
                 <button class="ep-close-btn" id="close-gift-btn" type="button" aria-label="Close">✕</button>
             </div>
-            <div class="care-section-box" style="border-top:none;padding-top:0;">
-                <div class="care-head-inline">
-                    <span class="care-section-title">🍫 Cute Codeword Cards (Honey & Chocolate)</span>
-                    <button type="button" id="codeword-veil-btn" class="game-mini-btn" aria-pressed="false">🫣 Silk Veil: Off</button>
-                </div>
-                <div class="codeword-preset-grid" id="codeword-preset-grid"></div>
-                <div class="game-inline-reply">
-                    <input type="text" id="codeword-note-input" class="game-inline-input" placeholder="Apna secret codeword message likhein (optional)..." maxlength="180" aria-label="Codeword card note">
-                    <button type="button" id="send-codeword-card-btn" class="game-mini-btn active">💖 Bhejein</button>
-                </div>
-            </div>
-            <div class="care-section-box">
-                <div class="care-section-title">💞 Long-Distance Closeness Animations</div>
-                <div class="closeness-fx-grid" id="closeness-fx-grid"></div>
-            </div>
-            <div class="care-section-box">
-                <div class="care-section-title">🎁 Pyare Gifts</div>
-                <input type="text" id="gift-note-input" placeholder="Chota sa pyar bhara note likhein..." aria-label="Gift note">
-                <div class="gift-grid" id="gift-grid"></div>
-            </div>
+            <input type="text" id="gift-note-input" placeholder="Chota sa pyar bhara note likhein..." aria-label="Gift note">
+            <div class="gift-grid" id="gift-grid"></div>
         </div>
     </div>
 

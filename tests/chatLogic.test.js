@@ -20,7 +20,8 @@ import {
   resolvePreferredLiveBinding,
   findOpenPartnerScoreDuel,
   pickMediaUploadBudget,
-  mergeCustomDeckSync
+  mergeCustomDeckSync,
+  mergeBufferedMessageReactions
 } from "../shared/chatLogic.js";
 import { getQuickReactions } from "../shared/emojiCatalog.js";
 
@@ -250,6 +251,36 @@ test("codewordCard and closenessFx integrate with bubble previews, signatures, a
     buildMessageSignature({ decrypted: decA }),
     buildMessageSignature({ decrypted: decB })
   );
+});
+
+test("mergeBufferedMessageReactions retains buffered reactions across snapshot updates and handles toggles", () => {
+  // Buffered partner reaction (object map format used by pendingReactionSyncs)
+  const merged = mergeBufferedMessageReactions({
+    rawReactions: { u1: "❤️" },
+    rawLegacyReaction: "❤️",
+    prevReactions: {},
+    bufferedEntries: { u2: { emoji: "😘", at: 200 } }
+  });
+  assert.deepEqual(merged.reactions, { u1: "❤️", u2: "😘" });
+  assert.deepEqual(getDisplayReactionsList(merged.reactions, merged.reaction), ["❤️", "😘"]);
+
+  // Empty emoji in buffered entry removes that actor's reaction (array format too)
+  const cleared = mergeBufferedMessageReactions({
+    rawReactions: { u1: "❤️", u2: "😘" },
+    rawLegacyReaction: "❤️ 😘",
+    prevReactions: {},
+    bufferedEntries: [{ msgId: "m1", actorUid: "u2", emoji: "", at: 300 }]
+  });
+  assert.deepEqual(cleared.reactions, { u1: "❤️" });
+
+  // Stale partial snapshot preserves prevReactions if rawReactions is empty
+  const preserved = mergeBufferedMessageReactions({
+    rawReactions: {},
+    rawLegacyReaction: "",
+    prevReactions: { u2: "🥰" },
+    bufferedEntries: {}
+  });
+  assert.deepEqual(preserved.reactions, { u2: "🥰" });
 });
 
 

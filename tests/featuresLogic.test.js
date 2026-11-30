@@ -25,7 +25,26 @@ import {
   CLOSENESS_FX_MODES,
   CODEWORD_CARD_PRESETS,
   buildCodewordCardPayload,
-  resolveClosenessFxForPayload
+  SYMBOLIC_INTERACTIVE_SCENES,
+  clampSymbolicProgress,
+  computeSymbolicMotionMetrics,
+  stepSymbolicHoldProgress,
+  stepSymbolicSpring,
+  createSymbolicSyncId,
+  buildSymbolicCardPayload,
+  normalizeChocolateLiveSyncPayload,
+  shouldApplyChocolateLiveSync,
+  shouldEmitChocolateLiveSync,
+  detectIntimateFxFromText,
+  resolveClosenessFxForPayload,
+  MOOD_DEFS,
+  MOOD_SOUND_SPECS,
+  MOOD_THEME_MATRIX,
+  ROMANTIC_WALLPAPER_ITEMS,
+  getMoodSoundSpec,
+  resolveMoodThemeTokens,
+  normalizeAtmosphereSyncPayload,
+  shouldApplyAtmosphereSync
 } from "../shared/featuresLogic.js";
 
 test("catalogs expose 4 secret vibes, 5 desires, 3 disguise skins, 4 themes, 4 ambience modes, 5 poses", () => {
@@ -39,8 +58,8 @@ test("catalogs expose 4 secret vibes, 5 desires, 3 disguise skins, 4 themes, 4 a
   assert.equal(PERIOD_CARE_PACKAGES.length, 4);
   assert.ok(MORNING_PROMPTS.length >= 5);
   assert.ok(NIGHT_PROMPTS.length >= 5);
-  assert.equal(CLOSENESS_FX_MODES.length, 4);
-  assert.ok(CODEWORD_CARD_PRESETS.length >= 5);
+  assert.equal(CLOSENESS_FX_MODES.length, 12);
+  assert.ok(CODEWORD_CARD_PRESETS.length >= 10);
 });
 
 test("capsule time helpers compute unlock state and countdown formatting", () => {
@@ -151,22 +170,167 @@ test("resolveNightMoodKey prioritizes own Night Mood and falls back to partner N
   assert.equal(resolveNightMoodKey("unknown label", "😘 Flirty & Tease"), "flirty");
 });
 
-test("buildCodewordCardPayload and resolveClosenessFxForPayload produce valid cards and FX modes", () => {
+test("buildCodewordCardPayload, detectIntimateFxFromText, and resolveClosenessFxForPayload handle all intimate cards and FX", () => {
+  assert.equal(CLOSENESS_FX_MODES.length, 12);
+  assert.equal(CODEWORD_CARD_PRESETS.length, 10);
+
   const honey = buildCodewordCardPayload({ presetKey: "honey", note: "Miss you Jaan", veil: true });
   assert.equal(honey.variant, "honey");
   assert.equal(honey.emoji, "🍯");
   assert.equal(honey.note, "Miss you Jaan");
   assert.equal(honey.veil, true);
-  assert.equal(honey.fx, "heartbeat");
+  assert.equal(honey.fx, "honey_drip");
+
+  const choc = buildCodewordCardPayload({ presetKey: "chocolate" });
+  assert.equal(choc.fx, "chocolate_melt");
 
   const fallback = buildCodewordCardPayload({ presetKey: "unknown", fxMode: "starbridge" });
   assert.equal(fallback.variant, "chocolate");
   assert.equal(fallback.fx, "starbridge");
 
+  assert.equal(detectIntimateFxFromText("Aaj chocolate khane ka mood hai 🍫"), "chocolate_melt");
+  assert.equal(detectIntimateFxFromText("Warm forehead kiss for you"), "forehead_kiss");
+  assert.equal(detectIntimateFxFromText("Miss you so much jaan ❤️"), "heartbeat");
+  assert.equal(detectIntimateFxFromText("Ok kal baat karte hain"), "");
+
   assert.equal(resolveClosenessFxForPayload({ closenessFx: "hug" }), "hug");
-  assert.equal(resolveClosenessFxForPayload({ codewordCard: honey }), "heartbeat");
+  assert.equal(resolveClosenessFxForPayload({ codewordCard: honey }), "honey_drip");
+  assert.equal(resolveClosenessFxForPayload({ giftData: { emoji: "🍫", label: "Chocolate" } }), "chocolate_melt");
   assert.equal(resolveClosenessFxForPayload({ carePing: { label: "Tight Hug" } }), "hug");
   assert.equal(resolveClosenessFxForPayload({ carePing: { label: "Pyari Si Pappi" } }), "kiss");
+  assert.equal(resolveClosenessFxForPayload({ text: "Sending a warm hug 🫂" }), "hug");
   assert.equal(resolveClosenessFxForPayload({ text: "hello" }), "");
 });
+
+test("symbolic interactive scene helpers cover 8 chocolate & cartoon scenes, spring physics, and live sync guards", () => {
+  assert.equal(SYMBOLIC_INTERACTIVE_SCENES.length, 8);
+  const chocScenes = SYMBOLIC_INTERACTIVE_SCENES.filter(s => s.category === "chocolate").map(s => s.id);
+  const cartoonScenes = SYMBOLIC_INTERACTIVE_SCENES.filter(s => s.category === "cartoon").map(s => s.id);
+  assert.deepEqual(chocScenes, ["choc_honey_dip", "honey_jar_swirl", "strawberry_fondue", "heart_lock_key"]);
+  assert.deepEqual(cartoonScenes, ["cartoon_hug", "cartoon_kiss", "cartoon_cuddle", "cartoon_handhold"]);
+
+  assert.equal(clampSymbolicProgress(-0.4), 0);
+  assert.equal(clampSymbolicProgress(1.8), 1);
+  assert.equal(clampSymbolicProgress("bad"), 0);
+
+  const mid = computeSymbolicMotionMetrics(0.58);
+  assert.equal(mid.approach, 1);
+  assert.equal(mid.isPeak, false);
+  assert.equal(mid.percent, 58);
+
+  const peak = computeSymbolicMotionMetrics(0.97);
+  assert.equal(peak.isPeak, true);
+  assert.equal(peak.percent, 97);
+
+  // Hold moves forward; release before peak eases down; release at peak latches to 1
+  const held = stepSymbolicHoldProgress(0.3, true, 50);
+  assert.ok(held > 0.3);
+  const released = stepSymbolicHoldProgress(0.6, false, 50, 0.16);
+  assert.ok(released < 0.6 && released >= 0.16);
+  assert.equal(stepSymbolicHoldProgress(0.97, false, 50, 0.16), 1);
+
+  // Spring damper eases smoothly toward target without NaN/overshoot out of [0,1]
+  let spring = { value: 0.15, velocity: 0 };
+  for (let i = 0; i < 40; i++) {
+    spring = stepSymbolicSpring(spring, 0.85, 16);
+  }
+  assert.ok(spring.value > 0.75 && spring.value <= 1);
+
+  const syncId = createSymbolicSyncId(1700000000000, 0.5);
+  assert.ok(syncId.startsWith("sym_"));
+
+  const payload = buildSymbolicCardPayload({
+    sceneId: "cartoon_hug",
+    caption: "Pyari si tight hug sirf tumhare liye 🫂💖",
+    veil: true,
+    syncId
+  });
+  assert.equal(payload.sceneId, "cartoon_hug");
+  assert.equal(payload.category, "cartoon");
+  assert.equal(payload.syncId, syncId);
+  assert.equal(payload.veil, true);
+  assert.equal(payload.fx, "hug");
+  assert.equal(resolveClosenessFxForPayload({ symbolicCard: payload }), "hug");
+  assert.equal(canEditMessage({ sender: "u1", createdAtSec: 1, decrypted: { text: "", symbolicCard: payload } }, "u1", 2000), false);
+
+  const now = 1_700_000_000_000;
+  const norm = normalizeChocolateLiveSyncPayload({
+    syncId,
+    sceneId: "cartoon_kiss",
+    progress: 0.97,
+    holding: true,
+    stageOpen: true,
+    actorUid: "u2",
+    ts: now
+  });
+  assert.equal(norm.sceneId, "cartoon_kiss");
+  assert.equal(norm.isPeak, true);
+  assert.equal(norm.stageOpen, true);
+
+  assert.equal(shouldApplyChocolateLiveSync(norm, "u1", now - 200, now), true);
+  assert.equal(shouldApplyChocolateLiveSync(norm, "u2", now - 200, now), false);
+  assert.equal(shouldApplyChocolateLiveSync(norm, "u1", now, now), false);
+  assert.equal(shouldApplyChocolateLiveSync(norm, "u1", 0, now + 60_000), false);
+
+  assert.equal(shouldEmitChocolateLiveSync(now - 50, now, false, 110), false);
+  assert.equal(shouldEmitChocolateLiveSync(now - 50, now, true, 110), true);
+  assert.equal(shouldEmitChocolateLiveSync(now - 120, now, false, 110), true);
+});
+
+test("64 mood themes matrix (4 base themes x 16 moods), 16 mood sounds, live sync guards, and 36 wallpaper phrases", () => {
+  assert.equal(LUXURY_THEMES.length, 4);
+  assert.equal(MOOD_DEFS.length, 16);
+  assert.equal(Object.keys(MOOD_THEME_MATRIX).length, 64);
+
+  const mvRom = resolveMoodThemeTokens("midnight-velvet", "romantic", true);
+  const rgRom = resolveMoodThemeTokens("rose-gold", "romantic", true);
+  const mvNight = resolveMoodThemeTokens("midnight-velvet", "night", true);
+  const csLight = resolveMoodThemeTokens("crimson-silk", "royal", false);
+
+  assert.notEqual(mvRom["--theme-canvas"], rgRom["--theme-canvas"]);
+  assert.notEqual(mvRom["--theme-sent"], mvNight["--theme-sent"]);
+  assert.notEqual(mvRom["--theme-recv"], csLight["--theme-recv"]);
+  assert.equal(typeof csLight["--theme-hdr-title"], "string");
+
+  // Fallback for unknown baseTheme / moodKey returns valid tokens
+  const fallbackTokens = resolveMoodThemeTokens("unknown-base", "unknown-mood", true);
+  assert.ok(fallbackTokens["--theme-canvas"].includes("linear-gradient"));
+
+  // 16 distinct mood sound specs
+  assert.equal(Object.keys(MOOD_SOUND_SPECS).length, 16);
+  const labels = new Set();
+  for (const m of MOOD_DEFS) {
+    const spec = getMoodSoundSpec(m.key);
+    assert.ok(spec, `Missing sound spec for ${m.key}`);
+    assert.ok(Array.isArray(spec.notes) && spec.notes.length >= 2);
+    labels.add(spec.label);
+  }
+  assert.equal(labels.size, 16);
+
+  // Two-way live mood/theme sync guards
+  const now = 1_700_000_000_000;
+  const pkt = normalizeAtmosphereSyncPayload({
+    moodKey: "kissy",
+    moodText: "😘 Kissy",
+    luxuryTheme: "rose-gold",
+    by: "u2",
+    syncEnabled: true,
+    at: now
+  });
+  assert.equal(pkt.moodKey, "kissy");
+  assert.equal(pkt.luxuryTheme, "rose-gold");
+  assert.equal(shouldApplyAtmosphereSync(pkt, "u1", now - 500), true);
+  assert.equal(shouldApplyAtmosphereSync(pkt, "u2", now - 500), false);
+  assert.equal(shouldApplyAtmosphereSync(pkt, "u1", now), false);
+  assert.equal(shouldApplyAtmosphereSync({ ...pkt, syncEnabled: false }, "u1", 0), false);
+  assert.equal(normalizeAtmosphereSyncPayload({ moodKey: "bad", luxuryTheme: "bad", at: now }), null);
+
+  // Expanded romantic wallpaper catalog preserves original names and adds new ones
+  assert.equal(ROMANTIC_WALLPAPER_ITEMS.length, 36);
+  assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Janan")));
+  assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Zargoo")));
+  assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Qalb-e-Janan")));
+});
+
+
 

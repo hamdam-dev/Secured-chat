@@ -1,3 +1,5 @@
+import { getMoodSoundSpec } from "../shared/featuresLogic.js";
+
 const E2EE_SECRET = "JananMino-2026-SecretKey";
 const E2EE_SALT = "JananMino-E2EE-Salt-v1";
 
@@ -16,7 +18,36 @@ export function getAudioCtx() {
   }
 }
 
+export function playMoodSound(moodKey = "romantic") {
+  const spec = getMoodSoundSpec(moodKey);
+  if (!spec) return playEmotionSound("chime");
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    spec.notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = spec.wave || "sine";
+      const t0 = now + idx * (spec.step || 0.11);
+      const dur = spec.dur || 0.45;
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(spec.gain || 0.15, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    });
+  } catch {}
+}
+
 export function playEmotionSound(type = "chime") {
+  const moodSpec = String(type || "").startsWith("mood_") ? getMoodSoundSpec(type) : null;
+  if (moodSpec) {
+    return playMoodSound(type);
+  }
   const ctx = getAudioCtx();
   if (!ctx) return;
   try {
