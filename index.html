@@ -15,28 +15,16 @@
 </head>
 <body>
 
-    <div id="panic-blur-curtain" style="display:none;" aria-hidden="true">
-        <div class="panic-curtain-card">
-            <div class="panic-curtain-ico">📝</div>
-            <div class="panic-curtain-title">My Notes</div>
-            <div class="panic-curtain-sub">Notes sync ho rahe hain... Screen protected hai 🛡️</div>
-            <div class="game-btn-row">
-                <button type="button" id="panic-resume-btn" class="modal-btn">Wapas Chalein</button>
-                <button type="button" id="panic-escape-btn" class="modal-btn primary">Notes Par Jaayein</button>
-            </div>
-        </div>
-    </div>
-
     <div id="notes-screen">
         <div class="notes-header">
             <h2>My Notes</h2>
             <div class="notes-date-wrap">
-                <button id="secret-call-dot" type="button" title="Sync Alert">• Syncing</button>
+                <button id="secret-call-dot" type="button" title="Sync Alert">• Synced</button>
                 <span class="date" id="current-date" title="Tap 3x"></span>
             </div>
         </div>
         <input type="text" id="note-title" placeholder="Note title..." aria-label="Note title">
-        <textarea id="note-content" placeholder="Yahan apne notes likhein..." aria-label="Note content"></textarea>
+        <textarea id="note-content" placeholder="Write your notes here..." aria-label="Note content"></textarea>
         <div class="notes-footer">
             <div class="notes-actions-row">
                 <button id="new-note-btn" type="button">+ New</button>
@@ -59,33 +47,7 @@
 
     <div id="chat-screen" style="display: none;">
         <div id="love-background"></div>
-
-        <nav id="thumb-nav-dock" class="thumb-nav-dock" aria-label="Sanctuary navigation">
-            <div class="rail-brand-block">
-                <div class="rail-brand-title">Janan &amp; Mino</div>
-                <div class="rail-brand-sub">Private Velvet Sanctuary</div>
-            </div>
-            <button type="button" class="dock-nav-btn active" id="dock-chat-btn" data-dock-tab="chat" aria-label="Chat stream">
-                <span class="dock-ico" aria-hidden="true">💬</span>
-                <span class="dock-lbl">Chat</span>
-            </button>
-            <button type="button" class="dock-nav-btn" id="care-studio-btn" data-dock-tab="care" aria-label="Care pings, cards and sealed letters">
-                <span class="dock-ico" aria-hidden="true">💌</span>
-                <span class="dock-lbl">Care</span>
-            </button>
-            <button type="button" class="dock-nav-btn" id="games-btn" data-dock-tab="games" aria-label="Couple games">
-                <span class="dock-ico" aria-hidden="true">🎮</span>
-                <span class="dock-lbl">Games</span>
-            </button>
-            <button type="button" class="dock-nav-btn" id="dock-choc-btn" data-dock-tab="choc" aria-label="Chocolate, Honey and Hug animations">
-                <span class="dock-ico" aria-hidden="true">🍫</span>
-                <span class="dock-lbl">Choc</span>
-            </button>
-            <button type="button" class="dock-nav-btn" id="more-menu-btn" data-dock-tab="hub" aria-label="Vault and More options">
-                <span class="dock-ico" aria-hidden="true">☰</span>
-                <span class="dock-lbl">Vault</span>
-            </button>
-        </nav>
+        <div id="ambient-sparkles" aria-hidden="true"></div>
 
         <div class="chat-stage-col">
             <header id="main-header">
@@ -105,6 +67,7 @@
                     <button class="hdr-pill-btn" id="love-pulse-btn" type="button" aria-label="Send miss you pulse" title="Miss You">💓</button>
                     <button class="hdr-pill-btn" id="call-menu-btn" type="button" aria-label="Call options" title="Call">📞</button>
                     <button class="hdr-pill-btn" id="mood-btn" type="button" aria-label="Mood, sound and 64 themes" title="Mood & Themes">😌</button>
+                    <button class="hdr-pill-btn" id="more-menu-btn" type="button" aria-label="Vault, Games, Care and More options" title="Vault Hub">☰</button>
                     <button class="hdr-pill-btn" id="hide-btn" type="button" aria-label="Quick hide to notes" title="Quick Hide">🙈</button>
                 </div>
 
@@ -156,6 +119,13 @@
         </div>
 
         <div class="hdr-dropdown more-hub-sheet" id="more-dropdown">
+            <div class="more-hub-sec-title">✨ Sanctuary Hub</div>
+            <div class="more-hub-grid">
+                <button id="care-studio-btn" type="button" class="more-hub-tile"><span class="mh-ico">💌</span><span class="mh-lbl">Care & Khat</span></button>
+                <button id="games-btn" type="button" class="more-hub-tile"><span class="mh-ico">🎮</span><span class="mh-lbl">Games</span></button>
+                <button id="hub-choc-btn" type="button" class="more-hub-tile"><span class="mh-ico">🍫</span><span class="mh-lbl">Choc & Hugs</span></button>
+                <button id="open-vault-btn" type="button" class="more-hub-tile"><span class="mh-ico">🔒</span><span class="mh-lbl">Secret Vault</span></button>
+            </div>
             <div class="more-hub-sec-title">💖 Couple & Fun</div>
             <div class="more-hub-grid">
                 <button id="open-period-btn" type="button" class="more-hub-tile"><span class="mh-ico">🌸</span><span class="mh-lbl">Period Care</span></button>
@@ -168,9 +138,8 @@
                 <button id="open-polaroid-btn" type="button" class="more-hub-tile"><span class="mh-ico">📸</span><span class="mh-lbl">Polaroid</span></button>
                 <button id="open-capsule-btn" type="button" class="more-hub-tile"><span class="mh-ico">🕰️</span><span class="mh-lbl">Time Capsule</span></button>
             </div>
-            <div class="more-hub-sec-title">🔒 Vault & Memories</div>
-            <div class="more-hub-grid">
-                <button id="open-vault-btn" type="button" class="more-hub-tile"><span class="mh-ico">🔒</span><span class="mh-lbl">Secret Vault</span></button>
+            <div class="more-hub-sec-title">🖼️ Memories & Search</div>
+            <div class="more-hub-grid cols-3">
                 <button id="open-gallery-btn" type="button" class="more-hub-tile"><span class="mh-ico">🖼️</span><span class="mh-lbl">Gallery</span></button>
                 <button id="open-search-btn" type="button" class="more-hub-tile"><span class="mh-ico">🔍</span><span class="mh-lbl">Search Chat</span></button>
                 <button id="open-starred-btn" type="button" class="more-hub-tile"><span class="mh-ico">⭐</span><span class="mh-lbl">Star & Backup</span></button>
@@ -269,7 +238,11 @@
             <input type="checkbox" id="view-once-checkbox">
             <input type="checkbox" id="tease-blur-checkbox" style="display:none;">
 
-            <button id="expand-media-btn" type="button" aria-label="Toggle media tools" title="Media Options">➕</button>
+            <div id="composer-left-btns" class="composer-left-btns">
+                <button id="expand-media-btn" type="button" aria-label="Toggle media tools" title="Media Options">➕</button>
+                <button id="composer-choc-btn" class="composer-quick-btn" type="button" aria-label="Chocolate, Honey and Hug animations" title="Choc & Hugs">🍫</button>
+                <button id="composer-quick-replies-btn" class="composer-quick-btn" type="button" aria-label="Quick love replies" title="Quick Replies">⚡</button>
+            </div>
             <div id="media-actions-bar">
                 <button class="media-tool-btn" id="camera-btn" type="button" aria-label="Take photo" title="Direct Camera">📸</button>
                 <button class="media-tool-btn" id="gallery-btn" type="button" aria-label="Send gallery photo" title="Gallery Photo">🖼️</button>
@@ -1253,6 +1226,11 @@
             </div>
             <div class="care-section-title">🌡️ Aaj Ka Night Mood &amp; Desire Meter</div>
             <div class="activity-chip-row" id="desire-meter-row"></div>
+            <div class="care-section-title">🌗 Theme Mode (64 Dark + 64 Light Mood Themes)</div>
+            <div class="activity-chip-row theme-tone-row" id="theme-tone-row">
+                <button type="button" class="mood-item" data-theme-tone="dark">🌙 Dark Velvet (64)</button>
+                <button type="button" class="mood-item" data-theme-tone="light">☀️ Light Silk (64)</button>
+            </div>
             <div class="care-section-title">🎨 Base Luxury Palette (4 Themes × 16 Moods = 64 Themes)</div>
             <div class="activity-chip-row" id="luxury-theme-row"></div>
             <div class="care-section-title">🎵 Daily Mood (16 Themes + 16 Unique Sounds)</div>

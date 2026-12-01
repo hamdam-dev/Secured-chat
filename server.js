@@ -2,7 +2,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAuthMiddleware } from "./server/auth.js";
+import { createAuthMiddleware, resolveAllowedOrigin } from "./server/auth.js";
 import { registerPushRoutes } from "./server/push.js";
 import { normalizeIceServers } from "./shared/rtcLogic.js";
 
@@ -16,11 +16,21 @@ const HOST = "0.0.0.0";
 app.use(express.json({ limit: "256kb" }));
 
 app.use((req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  const allowedOrigin = resolveAllowedOrigin(
+    req.headers.origin,
+    req.headers.host,
+    process.env.ALLOWED_ORIGINS || ""
+  );
+  if (allowedOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  }
   if (req.method === "OPTIONS") {
-    return res.sendStatus(204);
+    return res.sendStatus(allowedOrigin ? 204 : 403);
   }
   return next();
 });
@@ -110,8 +120,19 @@ app.get("/:file", (req, res, next) => {
   return next();
 });
 
-app.use((_req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API endpoint not found" });
+});
+
+app.use((req, res) => {
+  if (
+    req.path.startsWith("/js/") ||
+    req.path.startsWith("/shared/") ||
+    /\.(js|mjs|css|png|jpg|jpeg|webp|gif|svg|ico|json|map|woff2?)$/i.test(req.path)
+  ) {
+    return res.status(404).type("text/plain").send("Not found");
+  }
+  return res.sendFile(path.join(__dirname, "index.html"));
 });
 
 app.listen(PORT, HOST, () => {

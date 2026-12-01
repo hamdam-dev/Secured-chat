@@ -78,6 +78,133 @@ export function playEmotionSound(type = "chime") {
   } catch {}
 }
 
+function scheduleWarmVoice(ctx, { freq, start, attack = 0.08, dur = 1.4, gain = 0.06, type = "sine", cutoff = 1200, endFreq = 0 }) {
+  const osc = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq > 0) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, start + dur);
+  }
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(cutoff, start);
+  filter.Q.setValueAtTime(0.7, start);
+  g.gain.setValueAtTime(0.0008, start);
+  g.gain.linearRampToValueAtTime(gain, start + attack);
+  g.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+  osc.connect(filter);
+  filter.connect(g);
+  g.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + dur + 0.04);
+}
+
+function scheduleHeartbeatThump(ctx, now, offset = 0, amp = 0.22) {
+  const pulse = (start, fStart, fEnd, gPeak, length) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(fStart, start);
+    osc.frequency.exponentialRampToValueAtTime(fEnd, start + length);
+    g.gain.setValueAtTime(0.001, start);
+    g.gain.linearRampToValueAtTime(gPeak, start + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.001, start + length);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + length + 0.03);
+  };
+  // Authentic warm dual-thump lub-dub
+  pulse(now + offset, 74, 38, amp, 0.18);
+  pulse(now + offset + 0.21, 86, 42, amp * 0.78, 0.15);
+}
+
+export function playIntimateSound(fxMode = "heartbeat") {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const key = String(fxMode || "heartbeat").toLowerCase();
+
+    if (key.includes("heartbeat") || key.includes("warm")) {
+      scheduleHeartbeatThump(ctx, now, 0.01, 0.22);
+      scheduleHeartbeatThump(ctx, now, 0.85, 0.16);
+      [174.61, 220.0, 261.63, 329.63].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.05, attack: 0.18, dur: 1.75, gain: 0.045, type: "triangle", cutoff: 880 });
+      });
+      return;
+    }
+
+    if (key.includes("kiss")) {
+      [311.13, 392.0, 466.16, 587.33].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.04, attack: 0.14, dur: 1.6, gain: 0.044, type: "sine", cutoff: 1300 });
+      });
+      // Delicate rose kiss sparkle chimes
+      [783.99, 932.33, 1174.66].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + 0.12 + i * 0.11, attack: 0.015, dur: 0.58, gain: 0.055, type: "sine", cutoff: 2600 });
+      });
+      return;
+    }
+
+    if (key.includes("hug") || key.includes("cuddle") || key.includes("forehead") || key.includes("nap")) {
+      scheduleHeartbeatThump(ctx, now, 0.04, 0.16);
+      [261.63, 329.63, 392.0, 493.88, 587.33].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.055, attack: 0.22, dur: 1.9, gain: 0.042, type: "triangle", cutoff: 950 });
+      });
+      return;
+    }
+
+    if (key.includes("honey") || key.includes("choc") || key.includes("fondue") || key.includes("lock")) {
+      [220.0, 261.63, 329.63, 392.0, 493.88].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.05, attack: 0.18, dur: 1.7, gain: 0.045, type: "triangle", cutoff: 1050 });
+      });
+      // Golden shimmer arpeggio
+      [523.25, 659.25, 783.99, 987.77].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + 0.16 + i * 0.1, attack: 0.02, dur: 0.65, gain: 0.048, type: "sine", cutoff: 2200 });
+      });
+      return;
+    }
+
+    // Petal, Starbridge, Handhold — airy celestial chimes + soft pad
+    [293.66, 369.99, 440.0, 554.37].forEach((f, i) => {
+      scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.05, attack: 0.18, dur: 1.75, gain: 0.042, type: "sine", cutoff: 1400 });
+    });
+    [659.25, 880.0, 1108.73].forEach((f, i) => {
+      scheduleWarmVoice(ctx, { freq: f, start: now + 0.14 + i * 0.12, attack: 0.02, dur: 0.7, gain: 0.045, type: "sine", cutoff: 2500 });
+    });
+  } catch {}
+}
+
+export function playChocolateStageAudio(sceneId = "choc_honey_dip", phase = "open") {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    if (phase === "hold") {
+      scheduleWarmVoice(ctx, { freq: 392.0, start: now, attack: 0.03, dur: 0.45, gain: 0.045, type: "sine", cutoff: 1400 });
+      scheduleWarmVoice(ctx, { freq: 523.25, start: now + 0.06, attack: 0.03, dur: 0.5, gain: 0.038, type: "triangle", cutoff: 1200 });
+      return;
+    }
+    if (phase === "peak") {
+      playIntimateSound(sceneId);
+      scheduleWarmVoice(ctx, { freq: 1046.5, start: now + 0.28, attack: 0.02, dur: 0.9, gain: 0.055, type: "sine", cutoff: 2800 });
+      return;
+    }
+    if (phase === "warm") {
+      scheduleHeartbeatThump(ctx, now, 0.01, 0.2);
+      [440.0, 554.37, 659.25, 880.0].forEach((f, i) => {
+        scheduleWarmVoice(ctx, { freq: f, start: now + 0.08 + i * 0.08, attack: 0.03, dur: 0.75, gain: 0.05, type: "sine", cutoff: 2000 });
+      });
+      return;
+    }
+    // "open"
+    [261.63, 329.63, 493.88].forEach((f, i) => {
+      scheduleWarmVoice(ctx, { freq: f, start: now + i * 0.04, attack: 0.1, dur: 1.0, gain: 0.038, type: "sine", cutoff: 1200 });
+    });
+  } catch {}
+}
+
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, m => ({
     "&": "&amp;",

@@ -252,7 +252,7 @@ body {
     height: 100dvh;
     position: relative;
     background: var(--theme-canvas, linear-gradient(165deg, #0e0812 0%, #1c1024 100%));
-    color: var(--velvet-ink);
+    color: var(--theme-recv-text, var(--velvet-ink));
 }
 
 header#main-header {
@@ -316,7 +316,7 @@ header#main-header h3 {
     font-size: 20px;
     font-weight: 700;
     color: var(--theme-wall-color, var(--rose-gold));
-    opacity: var(--theme-wall-opacity, 0.12);
+    opacity: calc(var(--theme-wall-opacity, 0.12) * var(--bg-opacity-mult, 1));
     white-space: nowrap;
     letter-spacing: 0.02em;
     user-select: none;
@@ -325,7 +325,7 @@ header#main-header h3 {
 .bg-emoji {
     position: absolute;
     font-size: 20px;
-    opacity: 0.11;
+    opacity: calc(var(--theme-wall-opacity, 0.12) * 1.45 * var(--bg-opacity-mult, 1));
     user-select: none;
 }
 

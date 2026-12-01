@@ -1,8 +1,11 @@
 import { playEmotionSound } from "./crypto.js";
 import { startNightAmbience, stopNightAmbience } from "./ambience.js";
+import { mergeSyncedCollection } from "../shared/featuresLogic.js";
 
 const VAULT_PIN_KEY = "sc_vault_pin_v1";
+const VAULT_PIN_META_KEY = "sc_vault_pin_at_v1";
 const VAULT_ITEMS_KEY = "sc_private_vault_v1";
+const VAULT_TOMBSTONES_KEY = "sc_private_vault_tomb_v1";
 
 const GUIDED_FOREPLAY_STEPS = [
   "Step 1: Slow deep breaths + Aankhon mein dekh ke lip/neck kisses 💋",
@@ -58,7 +61,8 @@ export function createVaultAndTogetherManager({
   setDoc,
   notes,
   notifications,
-  spawnFloatingHearts
+  spawnFloatingHearts,
+  onVaultChanged
 }) {
   // ==============================
   // 1. PRIVATE SECRET VAULT
@@ -120,9 +124,13 @@ export function createVaultAndTogetherManager({
       del.innerText = "✕";
       del.setAttribute("aria-label", "Delete vault item");
       del.onclick = () => {
+        const tomb = readJson(VAULT_TOMBSTONES_KEY, {});
+        tomb[item.id] = Date.now();
+        writeJson(VAULT_TOMBSTONES_KEY, tomb);
         const next = readJson(VAULT_ITEMS_KEY, []).filter(x => x.id !== item.id);
         writeJson(VAULT_ITEMS_KEY, next);
         renderVaultItems();
+        onVaultChanged?.();
       };
       foot.append(dt, del);
       card.appendChild(foot);
@@ -168,10 +176,12 @@ export function createVaultAndTogetherManager({
       return;
     }
     noteInput.value = "";
-    const next = [{ id: `v_${Date.now()}`, text, at: Date.now() }, ...readJson(VAULT_ITEMS_KEY, [])].slice(0, 40);
+    const nowMs = Date.now();
+    const next = [{ id: `v_${nowMs}`, text, at: nowMs, updatedAt: nowMs }, ...readJson(VAULT_ITEMS_KEY, [])].slice(0, 40);
     writeJson(VAULT_ITEMS_KEY, next);
     playEmotionSound("chime");
     renderVaultItems();
+    onVaultChanged?.();
   });
 
   document.getElementById("vault-add-photo-btn")?.addEventListener("click", () => {
@@ -187,19 +197,22 @@ export function createVaultAndTogetherManager({
     if (!file || !isVaultUnlocked) return;
     const img = new Image();
     const url = URL.createObjectURL(file);
+    img.onerror = () => URL.revokeObjectURL(url);
     img.onload = () => {
-      const max = 560;
+      const max = 480;
       const ratio = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement("canvas");
       c.width = Math.round(img.width * ratio);
       c.height = Math.round(img.height * ratio);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      const dataUrl = c.toDataURL("image/jpeg", 0.7);
+      const dataUrl = c.toDataURL("image/jpeg", 0.65);
       URL.revokeObjectURL(url);
-      const next = [{ id: `v_${Date.now()}`, imageData: dataUrl, at: Date.now() }, ...readJson(VAULT_ITEMS_KEY, [])].slice(0, 25);
+      const nowMs = Date.now();
+      const next = [{ id: `v_${nowMs}`, imageData: dataUrl, at: nowMs, updatedAt: nowMs }, ...readJson(VAULT_ITEMS_KEY, [])].slice(0, 25);
       writeJson(VAULT_ITEMS_KEY, next);
       playEmotionSound("gift");
       renderVaultItems();
+      onVaultChanged?.();
     };
     img.src = url;
   });
@@ -211,10 +224,14 @@ export function createVaultAndTogetherManager({
       if (newPinInput) newPinInput.placeholder = "4-6 digits likhein!";
       return;
     }
-    try { localStorage.setItem(VAULT_PIN_KEY, val); } catch {}
+    try {
+      localStorage.setItem(VAULT_PIN_KEY, val);
+      localStorage.setItem(VAULT_PIN_META_KEY, String(Date.now()));
+    } catch {}
     newPinInput.value = "";
     newPinInput.placeholder = "✅ PIN Save Ho Gaya!";
     playEmotionSound("chime");
+    onVaultChanged?.();
   });
 
   // ==============================
@@ -420,14 +437,63 @@ export function createVaultAndTogetherManager({
     }
   }
 
+  function getVaultSyncData() {
+    const raw = readJson(VAULT_ITEMS_KEY, []);
+    const capped = [];
+    let totalBytes = 0;
+    for (const item of raw.slice(0, 30)) {
+      if (!item || !item.id) continue;
+      const size = JSON.stringify(item).length;
+      if (totalBytes + size > 260_000 && item.imageData) {
+        // Keep text entries if payload approaches Firestore doc comfort budget
+        if (item.text) {
+          capped.push({ id: item.id, text: item.text, at: item.at || Date.now(), updatedAt: item.updatedAt || item.at || Date.now() });
+        }
+        continue;
+      }
+      capped.push(item);
+      totalBytes += size;
+    }
+    return {
+      items: capped,
+      tombstones: readJson(VAULT_TOMBSTONES_KEY, {}),
+      pin: getVaultPin(),
+      pinUpdatedAt: Number(localStorage.getItem(VAULT_PIN_META_KEY) || "0")
+    };
+  }
+
+  function applyRemoteVaultSync(payload) {
+    if (!payload || typeof payload !== "object") return;
+    const merged = mergeSyncedCollection(
+      readJson(VAULT_ITEMS_KEY, []),
+      Array.isArray(payload.items) ? payload.items : [],
+      readJson(VAULT_TOMBSTONES_KEY, {}),
+      payload.tombstones || {},
+      40
+    );
+    writeJson(VAULT_ITEMS_KEY, merged.items);
+    writeJson(VAULT_TOMBSTONES_KEY, merged.tombstones);
+
+    const localPinAt = Number(localStorage.getItem(VAULT_PIN_META_KEY) || "0");
+    if (payload.pin && /^\d{4,6}$/.test(String(payload.pin)) && Number(payload.pinUpdatedAt || 0) > localPinAt) {
+      try {
+        localStorage.setItem(VAULT_PIN_KEY, String(payload.pin));
+        localStorage.setItem(VAULT_PIN_META_KEY, String(payload.pinUpdatedAt));
+      } catch {}
+    }
+    if (isVaultUnlocked) renderVaultItems();
+  }
+
   return {
     lockAll() {
       lockVault();
       stopTogetherMode(false);
-      stopNightAmbience();
+      stopNightAmbience({ emit: false });
     },
     handleRemoteTogetherPulse,
-    handleRemoteTogetherSession
+    handleRemoteTogetherSession,
+    getVaultSyncData,
+    applyRemoteVaultSync
   };
 }
 

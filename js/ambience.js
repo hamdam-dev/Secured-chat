@@ -3,8 +3,14 @@ import { getAudioCtx } from "./crypto.js";
 let currentMode = "off";
 let activeNodes = [];
 let activeTimer = null;
+let onModeChangeListener = null;
 
-export function stopNightAmbience() {
+export function setNightAmbienceListener(fn) {
+  onModeChangeListener = typeof fn === "function" ? fn : null;
+}
+
+export function stopNightAmbience(opts = {}) {
+  const prev = currentMode;
   currentMode = "off";
   if (activeTimer) {
     clearInterval(activeTimer);
@@ -16,6 +22,9 @@ export function stopNightAmbience() {
   });
   activeNodes = [];
   syncAmbienceButtons("off");
+  if (opts?.emit !== false && prev !== "off") {
+    onModeChangeListener?.("off");
+  }
 }
 
 export function getNightAmbienceMode() {
@@ -29,13 +38,17 @@ function syncAmbienceButtons(mode) {
   });
 }
 
-export function startNightAmbience(mode = "off") {
-  stopNightAmbience();
-  if (!mode || mode === "off") return;
+export function startNightAmbience(mode = "off", opts = {}) {
+  stopNightAmbience({ emit: false });
+  if (!mode || mode === "off") {
+    if (opts?.emit !== false) onModeChangeListener?.("off");
+    return;
+  }
   const ctx = getAudioCtx();
-  if (!ctx) return;
   currentMode = mode;
   syncAmbienceButtons(mode);
+  if (opts?.emit !== false) onModeChangeListener?.(mode);
+  if (!ctx) return;
 
   try {
     if (mode === "rain" || mode === "fire") {

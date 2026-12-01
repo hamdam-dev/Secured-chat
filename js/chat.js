@@ -35,7 +35,8 @@ import {
   normalizeChocolateLiveSyncPayload,
   shouldApplyChocolateLiveSync,
   detectIntimateFxFromText,
-  resolveClosenessFxForPayload
+  resolveClosenessFxForPayload,
+  mergeSyncedCollection
 } from "../shared/featuresLogic.js";
 import {
   buildCodewordArtworkSvg,
@@ -53,12 +54,15 @@ const DELETED_LOCAL_KEY = "sc_deleted_local_v1";
 const RECENT_EMOJIS_KEY = "sc_recent_emojis_v1";
 const RECENT_REACTS_KEY = "sc_recent_reacts_v1";
 const CUSTOM_QUICK_REACTS_KEY = "sc_custom_quick_reacts_v1";
+const QUICK_REACTS_META_KEY = "sc_quick_reacts_at_v1";
 const REACT_SYNC_LOG_KEY = "sc_react_sync_log_v1";
 const LAST_REMOTE_REACT_AT_KEY = "sc_last_remote_react_at_v1";
 const GAME_SYNC_LOG_KEY = "sc_game_sync_log_v1";
 const LAST_REMOTE_GAME_AT_KEY = "sc_last_remote_game_at_v1";
 const STARRED_MSGS_KEY = "sc_starred_msgs_v1";
+const STARRED_TOMBSTONES_KEY = "sc_starred_tomb_v1";
 const DISAPPEAR_HRS_KEY = "sc_disappear_hrs_v1";
+const DISAPPEAR_META_KEY = "sc_disappear_at_v1";
 const PENDING_QUEUE_KEY = "sc_pending_msgs_v1";
 const ACTIVE_LIVE_GAMES_KEY = "sc_active_live_games_v1";
 
@@ -75,7 +79,11 @@ export function createChatManager({
   fsOps,
   notes,
   notifications,
-  onActivity
+  onActivity,
+  onDisappearChanged,
+  onStarredChanged,
+  onQuickReactsChanged,
+  onClosenessEvent
 }) {
   const {
     collection, addDoc, query, orderBy, limit, onSnapshot,
@@ -98,6 +106,9 @@ export function createChatManager({
   const pinnedReactsPreview = document.getElementById("pinned-reacts-preview");
   const mediaBar = document.getElementById("media-actions-bar");
   const expandMediaBtn = document.getElementById("expand-media-btn");
+  const inputArea = document.getElementById("input-area");
+  const textInputWrapper = document.getElementById("text-input-wrapper");
+  const sendBtnEl = document.getElementById("send-btn");
   const quickRepliesBar = document.getElementById("quick-replies-bar");
   const quickRepliesBtn = document.getElementById("quick-replies-btn");
   const quickChocBar = document.getElementById("quick-chocolate-bar");
@@ -220,8 +231,13 @@ export function createChatManager({
     e.stopPropagation();
     const order = [0, 1, 24];
     const next = order[(order.indexOf(getDisappearHours()) + 1) % order.length];
-    try { localStorage.setItem(DISAPPEAR_HRS_KEY, String(next)); } catch {}
+    const nowMs = Date.now();
+    try {
+      localStorage.setItem(DISAPPEAR_HRS_KEY, String(next));
+      localStorage.setItem(DISAPPEAR_META_KEY, String(nowMs));
+    } catch {}
     renderDisappearLabel();
+    onDisappearChanged?.({ hours: next, at: nowMs });
   });
 
   function saveMsgCache() {
@@ -701,8 +717,11 @@ export function createChatManager({
       chip.onclick = e => {
         e.stopPropagation();
         const next = readJson(CUSTOM_QUICK_REACTS_KEY, []).filter(x => x !== em);
+        const nowMs = Date.now();
         writeJson(CUSTOM_QUICK_REACTS_KEY, next);
+        try { localStorage.setItem(QUICK_REACTS_META_KEY, String(nowMs)); } catch {}
         renderPinnedReactsPreview();
+        onQuickReactsChanged?.({ list: next, at: nowMs });
       };
       pinnedReactsPreview.appendChild(chip);
     });
@@ -721,8 +740,11 @@ export function createChatManager({
           const next = cur.includes(em)
             ? cur.filter(x => x !== em)
             : addRecentEmoji(cur, em, 10);
+          const nowMs = Date.now();
           writeJson(CUSTOM_QUICK_REACTS_KEY, next);
+          try { localStorage.setItem(QUICK_REACTS_META_KEY, String(nowMs)); } catch {}
           renderPinnedReactsPreview();
+          onQuickReactsChanged?.({ list: next, at: nowMs });
           return;
         }
         const targetId = activePopupMsgId;
@@ -1291,7 +1313,7 @@ export function createChatManager({
         if (selectedIds.size > 0) return;
         e.stopPropagation();
         playEmotionSound("gift");
-        gBox.innerHTML = `<div style="font-size:32px;">${dec.giftData.emoji}</div><div style="font-weight:700;font-size:14px;">${escapeHtml(dec.giftData.label)}</div><div style="font-size:12px;margin-top:4px;">${escapeHtml(dec.giftData.note || "Pyar se bheja gaya ❤️")}</div>`;
+        gBox.innerHTML = `<div style="font-size:32px;">${escapeHtml(dec.giftData.emoji || "🎁")}</div><div style="font-weight:700;font-size:14px;">${escapeHtml(dec.giftData.label)}</div><div style="font-size:12px;margin-top:4px;">${escapeHtml(dec.giftData.note || "Pyar se bheja gaya ❤️")}</div>`;
         const user = getAuth()?.currentUser;
         const db = getDb();
         if (!isMine && user && db) {
@@ -1338,6 +1360,12 @@ export function createChatManager({
 
         const metaCol = document.createElement("div");
         metaCol.className = "audio-meta-col";
+
+        const waveRow = document.createElement("div");
+        waveRow.className = "audio-wave";
+        waveRow.setAttribute("aria-hidden", "true");
+        waveRow.innerHTML = "<span></span><span></span><span></span><span></span><span></span>";
+
         const seekRow = document.createElement("div");
         seekRow.className = "audio-seek-row";
         const range = document.createElement("input");
@@ -1389,6 +1417,7 @@ export function createChatManager({
           if (activeAudioEl && activeAudioEl !== aud && !activeAudioEl.paused) {
             activeAudioEl.pause();
             if (activeAudioBtn) activeAudioBtn.innerText = "▶";
+            activeAudioBtn?.closest(".audio-player-box")?.querySelector(".audio-wave")?.classList.remove("playing");
           }
           if (aud.paused) {
             activeAudioEl = aud;
@@ -1396,16 +1425,20 @@ export function createChatManager({
             aud.playbackRate = speeds[speedIdx];
             aud.play().catch(() => {});
             btn.innerText = "⏸";
+            waveRow.classList.add("playing");
           } else {
             aud.pause();
             btn.innerText = "▶";
+            waveRow.classList.remove("playing");
           }
         };
         aud.onended = () => {
           btn.innerText = "▶";
           range.value = "0";
           curLbl.innerText = "0:00";
+          waveRow.classList.remove("playing");
         };
+        seekRow.appendChild(waveRow);
         seekRow.appendChild(range);
         seekRow.appendChild(speedBtn);
         metaCol.appendChild(seekRow);
@@ -1494,6 +1527,7 @@ export function createChatManager({
           if (selectedIds.size > 0) return;
           e.stopPropagation();
           scratching = true;
+          try { cvs.setPointerCapture?.(e.pointerId); } catch {}
           scratchAt(e.clientX, e.clientY);
         });
         cvs.addEventListener("pointermove", e => {
@@ -1501,7 +1535,17 @@ export function createChatManager({
           e.stopPropagation();
           scratchAt(e.clientX, e.clientY);
         });
-        window.addEventListener("pointerup", () => { scratching = false; });
+        const stopScratch = e => {
+          scratching = false;
+          try {
+            if (e?.pointerId != null && cvs.hasPointerCapture?.(e.pointerId)) {
+              cvs.releasePointerCapture(e.pointerId);
+            }
+          } catch {}
+        };
+        cvs.addEventListener("pointerup", stopScratch);
+        cvs.addEventListener("pointercancel", stopScratch);
+        cvs.addEventListener("pointerleave", () => { scratching = false; });
 
         img.onclick = e => {
           if (selectedIds.size > 0 || !revealed) return;
@@ -2067,10 +2111,10 @@ export function createChatManager({
     if (!scene) return;
     const sceneId = scene.sceneId || scene.id || "choc_honey_dip";
     const fx = scene.fx || "honey_drip";
+    const cap = scene.peakLabel || "Dil ko bilkul paas mehsoos hua 💛";
     playEmotionSound("love");
-    playClosenessAnimation(fx, scene.peakLabel || "Dil ko bilkul paas mehsoos hua 💛", {
-      symbolicSceneId: sceneId
-    });
+    playClosenessAnimation(fx, cap, { symbolicSceneId: sceneId });
+    onClosenessEvent?.({ fxMode: fx, symbolicSceneId: sceneId, caption: cap });
     await sendEncryptedMessage({
       carePing: {
         emoji: Array.from(scene.icon || "🍯")[0] || "🍯",
@@ -2124,6 +2168,7 @@ export function createChatManager({
     if (quickRepliesBar) quickRepliesBar.style.display = "none";
     messageInput.value = "";
     messageInput.style.height = "auto";
+    inputArea?.classList.remove("has-text");
     closeMediaBar();
     playEmotionSound("chime");
     spawnBurstParticles(document.getElementById("send-btn"), ["💖", "✨", "💕"]);
@@ -2204,9 +2249,13 @@ export function createChatManager({
       del.className = "pinned-close-btn";
       del.innerText = "✕";
       del.onclick = () => {
+        const tomb = readJson(STARRED_TOMBSTONES_KEY, {});
+        tomb[item.id] = Date.now();
+        writeJson(STARRED_TOMBSTONES_KEY, tomb);
         const next = readJson(STARRED_MSGS_KEY, []).filter(x => x.id !== item.id);
         writeJson(STARRED_MSGS_KEY, next);
         renderStarredModal();
+        onStarredChanged?.();
       };
       row.appendChild(txt);
       row.appendChild(del);
@@ -2425,10 +2474,19 @@ export function createChatManager({
     if (!m) return;
     const list = readJson(STARRED_MSGS_KEY, []);
     const exists = list.some(x => x.id === id);
+    const nowMs = Date.now();
+    const tomb = readJson(STARRED_TOMBSTONES_KEY, {});
+    if (exists) {
+      tomb[id] = nowMs;
+    } else {
+      delete tomb[id];
+    }
+    writeJson(STARRED_TOMBSTONES_KEY, tomb);
     const next = exists
       ? list.filter(x => x.id !== id)
-      : [{ id, preview: getBubblePreviewText(m.decrypted).slice(0, 180), at: Date.now() }, ...list].slice(0, 120);
+      : [{ id, preview: getBubblePreviewText(m.decrypted).slice(0, 180), at: nowMs, updatedAt: nowMs }, ...list].slice(0, 120);
     writeJson(STARRED_MSGS_KEY, next);
+    onStarredChanged?.();
   });
 
   document.getElementById("rp-select-btn").addEventListener("click", () => {
@@ -2508,10 +2566,45 @@ export function createChatManager({
     } catch {}
   });
 
-  messageInput.addEventListener("focus", closeMediaBar);
+  let editorBlurTimer = null;
+  let keepEditorOpenOnPointer = false;
+
+  function setEditorFocused(focused) {
+    clearTimeout(editorBlurTimer);
+    inputArea?.classList.toggle("editor-focused", Boolean(focused));
+  }
+
+  const markKeepEditor = () => {
+    keepEditorOpenOnPointer = true;
+    clearTimeout(editorBlurTimer);
+    setTimeout(() => { keepEditorOpenOnPointer = false; }, 220);
+  };
+  textInputWrapper?.addEventListener("pointerdown", markKeepEditor);
+  emojiPicker?.addEventListener("pointerdown", markKeepEditor);
+  sendBtnEl?.addEventListener("pointerdown", markKeepEditor);
+
+  messageInput.addEventListener("focus", () => {
+    closeMediaBar();
+    setEditorFocused(true);
+  });
+  messageInput.addEventListener("blur", () => {
+    clearTimeout(editorBlurTimer);
+    editorBlurTimer = setTimeout(() => {
+      if (keepEditorOpenOnPointer) return;
+      const ae = document.activeElement;
+      if (ae === messageInput || textInputWrapper?.contains(ae) || emojiPicker?.contains(ae)) return;
+      if (emojiPicker && emojiPicker.style.display === "flex") return;
+      setEditorFocused(false);
+    }, 110);
+  });
   expandMediaBtn?.addEventListener("click", toggleMediaBar);
   mediaBar?.addEventListener("click", e => e.stopPropagation());
-  document.addEventListener("click", () => closeMediaBar());
+  document.addEventListener("click", e => {
+    closeMediaBar();
+    if (!inputArea?.contains(e.target) && !emojiPicker?.contains(e.target)) {
+      if (document.activeElement !== messageInput) setEditorFocused(false);
+    }
+  });
 
   quickRepliesBtn?.addEventListener("click", e => {
     e.stopPropagation();
@@ -2531,6 +2624,7 @@ export function createChatManager({
       messageInput.value = messageInput.value ? `${messageInput.value.trimEnd()} ${qr}` : qr;
       messageInput.style.height = "auto";
       messageInput.style.height = Math.min(messageInput.scrollHeight, 100) + "px";
+      inputArea?.classList.toggle("has-text", Boolean(messageInput.value.trim()));
       quickRepliesBar.style.display = "none";
       quickRepliesBtn?.classList.remove("active");
       messageInput.focus();
@@ -2539,6 +2633,12 @@ export function createChatManager({
   });
 
   messageInput.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      emojiPicker.style.display = "none";
+      setEditorFocused(false);
+      messageInput.blur();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendCurrentInput();
@@ -2549,6 +2649,7 @@ export function createChatManager({
     onActivity?.();
     this.style.height = "auto";
     this.style.height = Math.min(this.scrollHeight, 100) + "px";
+    inputArea?.classList.toggle("has-text", Boolean(this.value.trim()));
     if (this.value.trim()) closeMediaBar();
     const user = getAuth()?.currentUser;
     const db = getDb();
@@ -2982,6 +3083,7 @@ export function createChatManager({
     closeQuickChocolateBar();
     playEmotionSound("love");
     playClosenessAnimation(card.fx, card.caption, { symbolicSceneId: card.sceneId });
+    onClosenessEvent?.({ fxMode: card.fx, symbolicSceneId: card.sceneId, caption: card.caption });
     await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
   });
 
@@ -3031,6 +3133,7 @@ export function createChatManager({
     closeQuickChocolateBar();
     playEmotionSound("love");
     playClosenessAnimation(card.fx, card.tagline);
+    onClosenessEvent?.({ fxMode: card.fx, symbolicSceneId: "", caption: card.tagline });
     await sendEncryptedMessage({ codewordCard: card, closenessFx: card.fx }, "letter");
   });
 
@@ -3058,6 +3161,7 @@ export function createChatManager({
         }
         closeQuickChocolateBar();
         playClosenessAnimation(fx.key, fx.caption);
+        onClosenessEvent?.({ fxMode: fx.key, symbolicSceneId: "", caption: fx.caption });
         await sendEncryptedMessage({
           carePing: { emoji: fx.icon, label: fx.label, sub: fx.caption },
           closenessFx: fx.key
@@ -3158,6 +3262,74 @@ export function createChatManager({
     clearSelection,
     getPopupOpenedAt() { return popupOpenedAt; },
     stopTransientMedia,
-    resetOnSignOut
+    resetOnSignOut,
+    openQuickChocolateBar(tab = "") {
+      closeMediaBar();
+      if (quickRepliesBar) {
+        quickRepliesBar.style.display = "none";
+        quickRepliesBtn?.classList.remove("active");
+      }
+      if (emojiPicker) emojiPicker.style.display = "none";
+      if (tab) setActiveChocTab(tab);
+      else setActiveChocTab(activeChocTab);
+      if (quickChocBar) {
+        quickChocBar.style.display = "flex";
+        codewordCardBtn?.classList.add("active");
+      }
+    },
+    getDisappearSyncData() {
+      return {
+        hours: getDisappearHours(),
+        at: Number(localStorage.getItem(DISAPPEAR_META_KEY) || "0")
+      };
+    },
+    applyRemoteDisappearSync(packet) {
+      if (!packet || typeof packet !== "object") return;
+      const localAt = Number(localStorage.getItem(DISAPPEAR_META_KEY) || "0");
+      if (Number(packet.at || 0) <= localAt) return;
+      const h = [0, 1, 24].includes(Number(packet.hours)) ? Number(packet.hours) : 0;
+      try {
+        localStorage.setItem(DISAPPEAR_HRS_KEY, String(h));
+        localStorage.setItem(DISAPPEAR_META_KEY, String(packet.at));
+      } catch {}
+      renderDisappearLabel();
+    },
+    getStarredSyncData() {
+      return {
+        items: readJson(STARRED_MSGS_KEY, []),
+        tombstones: readJson(STARRED_TOMBSTONES_KEY, {})
+      };
+    },
+    applyRemoteStarredSync(packet) {
+      if (!packet || typeof packet !== "object") return;
+      const merged = mergeSyncedCollection(
+        readJson(STARRED_MSGS_KEY, []),
+        Array.isArray(packet.items) ? packet.items : [],
+        readJson(STARRED_TOMBSTONES_KEY, {}),
+        packet.tombstones || {},
+        120
+      );
+      writeJson(STARRED_MSGS_KEY, merged.items);
+      writeJson(STARRED_TOMBSTONES_KEY, merged.tombstones);
+      if (document.getElementById("starred-modal")?.style.display === "flex") {
+        renderStarredModal();
+      }
+    },
+    getQuickReactsSyncData() {
+      return {
+        list: readJson(CUSTOM_QUICK_REACTS_KEY, []),
+        at: Number(localStorage.getItem(QUICK_REACTS_META_KEY) || "0")
+      };
+    },
+    applyRemoteQuickReactsSync(packet) {
+      if (!packet || !Array.isArray(packet.list)) return;
+      const localAt = Number(localStorage.getItem(QUICK_REACTS_META_KEY) || "0");
+      if (Number(packet.at || 0) <= localAt) return;
+      try {
+        writeJson(CUSTOM_QUICK_REACTS_KEY, packet.list.slice(0, 12));
+        localStorage.setItem(QUICK_REACTS_META_KEY, String(packet.at));
+      } catch {}
+      renderPinnedReactsPreview();
+    }
   };
 }

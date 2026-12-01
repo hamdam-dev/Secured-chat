@@ -65,7 +65,9 @@ export function createFeaturesStudio({
   chat,
   notes,
   notifications,
-  spawnFloatingHearts
+  spawnFloatingHearts,
+  onVaultChanged,
+  onBackupRestored
 }) {
   const { doc, setDoc } = fsOps;
   const moreDropdown = document.getElementById("more-dropdown");
@@ -560,6 +562,7 @@ export function createFeaturesStudio({
       if (!file) return;
       const img = new Image();
       const url = URL.createObjectURL(file);
+      img.onerror = () => URL.revokeObjectURL(url);
       img.onload = () => {
         if (slot === 1) photo1Img = img;
         else photo2Img = img;
@@ -605,11 +608,13 @@ export function createFeaturesStudio({
 
   document.getElementById("polaroid-vault-btn")?.addEventListener("click", () => {
     if (!polaroidCanvas) return;
-    const dataUrl = polaroidCanvas.toDataURL("image/jpeg", 0.75);
+    const dataUrl = polaroidCanvas.toDataURL("image/jpeg", 0.72);
     const cap = (polaroidCaption?.value || "").trim() || selectedPose.label;
     const list = readJson(VAULT_ITEMS_KEY, []);
-    const next = [{ id: `v_pol_${Date.now()}`, imageData: dataUrl, text: `📸 ${cap}`, at: Date.now() }, ...list].slice(0, 30);
+    const nowMs = Date.now();
+    const next = [{ id: `v_pol_${nowMs}`, imageData: dataUrl, text: `📸 ${cap}`, at: nowMs, updatedAt: nowMs }, ...list].slice(0, 25);
     writeJson(VAULT_ITEMS_KEY, next);
+    onVaultChanged?.();
     playEmotionSound("gift");
     const btn = document.getElementById("polaroid-vault-btn");
     if (btn) {
@@ -835,6 +840,7 @@ export function createFeaturesStudio({
       writeJson(INTIMATE_CUSTOM_KEY, bundle.intimateCustom);
       writeJson(UNIVERSAL_CUSTOM_KEY, bundle.universalCustom || {});
       writeJson(CUSTOM_QUICK_REACTS_KEY, bundle.pinnedReacts);
+      onBackupRestored?.();
       if (encStatusEl) {
         encStatusEl.innerText = `✅ Restored: ${bundle.wallet.length} Coupons, ${bundle.vault.length} Vault items, ${bundle.starred.length} Starred!`;
       }
@@ -885,13 +891,14 @@ export function createFeaturesStudio({
       myTouch = { ...myTouch, active: false, ts: Date.now() };
       pushMyTouch(false);
     }
-    stopNightAmbience();
+    stopNightAmbience({ emit: false });
   }
 
   return {
     handleRemoteTouchPoint,
     handleRemoteSecretVibe,
     renderIntruderLog,
-    stopTransient
+    stopTransient,
+    refreshGallery: renderGallery
   };
 }

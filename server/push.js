@@ -35,10 +35,93 @@ function parseServiceAccount() {
   return parseServiceAccountJson(process.env.FCM_SERVICE_ACCOUNT_JSON);
 }
 
+const ALLOWED_PUSH_KINDS = new Set(["message", "call", "ping", "letter"]);
+
+function isPrivateOrReservedIpv4(host) {
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p) || Number(p) > 255)) {
+    return false;
+  }
+  const [a, b] = parts.map(Number);
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+export function isSafePushEndpoint(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string" || rawUrl.length > 2048) return false;
+  let url;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  if (url.username || url.password) return false;
+
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return false;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".localdomain")
+  ) {
+    return false;
+  }
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
+  if (isPrivateOrReservedIpv4(host)) return false;
+
+  if (host.includes(":")) {
+    const cleanV6 = host.split("%")[0];
+    if (
+      cleanV6 === "::" ||
+      cleanV6 === "::1" ||
+      /^0*:0*:0*:0*:0*:0*:0*:0*[01]$/.test(cleanV6) ||
+      /^f[cd][0-9a-f]{2}:/i.test(cleanV6) ||
+      /^fe[89ab][0-9a-f]:/i.test(cleanV6)
+    ) {
+      return false;
+    }
+    const mappedV4 = cleanV6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mappedV4 && isPrivateOrReservedIpv4(mappedV4[1])) {
+      return false;
+    }
+    const mappedHex = cleanV6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+      if (isPrivateOrReservedIpv4(v4)) return false;
+    }
+  } else if (!host.includes(".")) {
+    return false;
+  }
+
+  return true;
+}
+
+export function sanitizePushKind(kind) {
+  const clean = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  return ALLOWED_PUSH_KINDS.has(clean) ? clean : "message";
+}
+
+function sanitizePushError(err) {
+  return String(err?.message || "failed")
+    .replace(/https?:\/\/[^\s)]+/gi, "[redacted-url]")
+    .slice(0, 120);
+}
+
 export function parseWebPushSubscription(raw) {
   if (!raw) return null;
   let obj = raw;
   if (typeof raw === "string") {
+    if (raw.length > 4096) return null;
     try {
       obj = JSON.parse(raw);
     } catch {
@@ -49,12 +132,23 @@ export function parseWebPushSubscription(raw) {
     obj &&
     typeof obj === "object" &&
     typeof obj.endpoint === "string" &&
-    /^https:\/\//i.test(obj.endpoint) &&
+    isSafePushEndpoint(obj.endpoint) &&
     obj.keys &&
     typeof obj.keys.p256dh === "string" &&
-    typeof obj.keys.auth === "string"
+    obj.keys.p256dh.length > 0 &&
+    obj.keys.p256dh.length <= 512 &&
+    typeof obj.keys.auth === "string" &&
+    obj.keys.auth.length > 0 &&
+    obj.keys.auth.length <= 512
   ) {
-    return obj;
+    return {
+      endpoint: obj.endpoint.trim(),
+      expirationTime: typeof obj.expirationTime === "number" ? obj.expirationTime : null,
+      keys: {
+        p256dh: obj.keys.p256dh,
+        auth: obj.keys.auth
+      }
+    };
   }
   return null;
 }
@@ -118,23 +212,25 @@ async function getFcmAccessToken(serviceAccount) {
 }
 
 export function getDisguisedCopy(kind = "message") {
+  const safeKind = sanitizePushKind(kind);
   const map = {
     call: { title: "My Notes", body: "Important note sync alert" },
     ping: { title: "My Notes", body: "Pinned reminder updated" },
     letter: { title: "My Notes", body: "New note synced to your pad" },
     message: { title: "My Notes", body: "Notes backup synced" }
   };
-  return map[kind] || map.message;
+  return map[safeKind] || map.message;
 }
 
 export function buildDisguisedPushPayload(targetToken, kind = "message") {
-  const copy = getDisguisedCopy(kind);
-  const isCall = kind === "call";
+  const safeKind = sanitizePushKind(kind);
+  const copy = getDisguisedCopy(safeKind);
+  const isCall = safeKind === "call";
   return {
     message: {
       token: targetToken,
       notification: { title: copy.title, body: copy.body },
-      data: { kind: String(kind) },
+      data: { kind: safeKind },
       android: {
         priority: "HIGH",
         ttl: isCall ? "30s" : "3600s",
@@ -160,16 +256,19 @@ export function registerPushRoutes(app, requireAuth) {
 
   app.post("/api/send-push", requireAuth, async (req, res) => {
     const { targetToken = "", targetWebSub = null, kind = "message" } = req.body || {};
-    const hasFcmTarget = typeof targetToken === "string" && targetToken.trim().length > 0;
+    const safeKind = sanitizePushKind(kind);
+    const trimmedToken = typeof targetToken === "string" ? targetToken.trim() : "";
+    const hasFcmTarget = trimmedToken.length > 0 && trimmedToken.length <= 4096;
     const webSub = parseWebPushSubscription(targetWebSub);
 
     if (!hasFcmTarget && !webSub) {
-      return res.status(400).json({ ok: false, error: "Missing targetToken or targetWebSub" });
+      return res.status(400).json({ ok: false, error: "Missing or invalid targetToken or targetWebSub" });
     }
 
-    const legacyWorkerUrl = (process.env.PUSH_WORKER_URL || "").trim();
+    const rawWorkerUrl = (process.env.PUSH_WORKER_URL || "").trim();
+    const legacyWorkerUrl = isSafePushEndpoint(rawWorkerUrl) ? rawWorkerUrl : "";
     const serviceAccount = parseServiceAccount();
-    const copy = getDisguisedCopy(kind);
+    const copy = getDisguisedCopy(safeKind);
     const modes = [];
     const errors = [];
 
@@ -182,16 +281,16 @@ export function registerPushRoutes(app, requireAuth) {
         const payload = JSON.stringify({
           title: copy.title,
           body: copy.body,
-          kind: String(kind),
-          tag: kind === "call" ? "my-notes-call" : "my-notes-sync"
+          kind: safeKind,
+          tag: safeKind === "call" ? "my-notes-call" : "my-notes-sync"
         });
         await webpush.sendNotification(webSub, payload, {
-          TTL: kind === "call" ? 30 : 3600,
-          urgency: kind === "call" ? "high" : "normal"
+          TTL: safeKind === "call" ? 30 : 3600,
+          urgency: safeKind === "call" ? "high" : "normal"
         });
         modes.push("web_push");
       })().catch(err => {
-        errors.push(`WebPush: ${err?.message || "failed"}`);
+        errors.push(`WebPush: ${sanitizePushError(err)}`);
       }));
     }
 
@@ -205,7 +304,7 @@ export function registerPushRoutes(app, requireAuth) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${accessToken}`
           },
-          body: JSON.stringify(buildDisguisedPushPayload(targetToken.trim(), kind))
+          body: JSON.stringify(buildDisguisedPushPayload(trimmedToken, safeKind))
         });
         const txt = await fcmRes.text();
         if (!fcmRes.ok) {
@@ -213,7 +312,7 @@ export function registerPushRoutes(app, requireAuth) {
         }
         modes.push("fcm_v1");
       })().catch(err => {
-        errors.push(`FCM: ${err?.message || "failed"}`);
+        errors.push(`FCM: ${sanitizePushError(err)}`);
       }));
     } else if (hasFcmTarget && legacyWorkerUrl) {
       tasks.push((async () => {
@@ -223,7 +322,7 @@ export function registerPushRoutes(app, requireAuth) {
             "Content-Type": "application/json",
             Authorization: req.headers.authorization || ""
           },
-          body: JSON.stringify({ targetToken: targetToken.trim(), kind })
+          body: JSON.stringify({ targetToken: trimmedToken, kind: safeKind })
         });
         if (!workerRes.ok) {
           const txt = await workerRes.text();
@@ -231,7 +330,7 @@ export function registerPushRoutes(app, requireAuth) {
         }
         modes.push("worker");
       })().catch(err => {
-        errors.push(`Worker: ${err?.message || "failed"}`);
+        errors.push(`Worker: ${sanitizePushError(err)}`);
       }));
     } else if (hasFcmTarget) {
       errors.push("APK push ke liye server par FCM_SERVICE_ACCOUNT_JSON zaroori hai");

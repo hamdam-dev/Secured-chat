@@ -60,10 +60,12 @@ import {
   removeCustomItemFromPool
 } from "../shared/intimateLogic.js";
 import { createIntimateGamesManager } from "./intimateGames.js";
+import { mergeArcadeBestScores } from "../shared/featuresLogic.js";
 
 const UNIVERSAL_CUSTOM_KEY = "sc_custom_games_v2";
 const INTIMATE_CUSTOM_KEY = "sc_intimate_custom_v1";
 const GAMES_PROGRESS_KEY = "sc_games_progress_v1";
+const GAMES_PROGRESS_AT_KEY = "sc_games_progress_at_v1";
 
 const TDW_BANK = {
   easy: [
@@ -246,12 +248,23 @@ function shuffleCopy(arr) {
   return [...arr].sort(() => Math.random() - 0.5);
 }
 
-export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
+export function createGamesManager({
+  getAuth,
+  chat,
+  onCustomDeckChanged,
+  onIntimateStateChanged,
+  onWalletChanged,
+  onCodewordsChanged,
+  onArcadeScoresChanged,
+  onGamesProgressChanged
+}) {
   const modal = document.getElementById("games-modal");
   const openBtn = document.getElementById("games-btn");
   const closeBtn = document.getElementById("close-games-btn");
   let customSyncTimer = null;
   let lastCustomSyncAt = 0;
+  let gamesProgressSyncTimer = null;
+  let isApplyingRemoteGamesProgress = false;
   function notifyCustomDecksChanged() {
     clearTimeout(customSyncTimer);
     customSyncTimer = setTimeout(() => {
@@ -262,7 +275,10 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
     getAuth,
     chat,
     openGamesModal: key => openGameSubtab(key || "intimate"),
-    onCustomDeckChanged: notifyCustomDecksChanged
+    onCustomDeckChanged: notifyCustomDecksChanged,
+    onIntimateStateChanged,
+    onWalletChanged,
+    onCodewordsChanged
   });
 
   const ludoBoardEl = document.getElementById("ludo-board-grid");
@@ -462,11 +478,15 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   let c4LocalWinner = "";
   let c4LocalDraw = false;
   let c4BotBusy = false;
+  let c4BotTimer = null;
+  let c4LocalGen = 0;
 
   let tttLocalBoard = createInitialTttBoard();
   let tttLocalWinner = "";
   let tttLocalDraw = false;
   let tttBotBusy = false;
+  let tttBotTimer = null;
+  let tttLocalGen = 0;
 
   const rpsScore = { you: 0, bot: 0 };
   let currentQuizSlice = shuffleCopy(QUIZ_POOL).slice(0, 4);
@@ -494,6 +514,8 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
 
   let dotsLocal = createDotsBoxesState();
   let dotsBotBusy = false;
+  let dotsBotTimer = null;
+  let dotsLocalGen = 0;
 
   let wordOrder = shuffleCopy(ROMANTIC_WORD_BANK);
   let wordIdx = 0;
@@ -516,6 +538,8 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   let memMoves = 0;
   let memSeconds = 0;
   let memTimerInt = null;
+  let memFlipTimer = null;
+  let memLocalGen = 0;
   let memLock = false;
 
   // Catcher canvas state
@@ -762,9 +786,83 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         reflexTimes
       };
       localStorage.setItem(GAMES_PROGRESS_KEY, JSON.stringify(snap));
+      if (!isApplyingRemoteGamesProgress && typeof onGamesProgressChanged === "function") {
+        localStorage.setItem(GAMES_PROGRESS_AT_KEY, String(Date.now()));
+        clearTimeout(gamesProgressSyncTimer);
+        gamesProgressSyncTimer = setTimeout(() => {
+          onGamesProgressChanged(getGamesProgressSyncData());
+        }, 500);
+      }
     } catch {}
   }
   loadGamesProgress();
+
+  function getArcadeScoresSyncData() {
+    return {
+      pop: popBest,
+      g2048: g2048Best,
+      catcher: catcherBest,
+      snake: snakeBest,
+      breaker: breakerBest,
+      reflex: reflexBestAvg
+    };
+  }
+
+  function applyRemoteArcadeScoresSync(remoteScores) {
+    if (!remoteScores || typeof remoteScores !== "object") return;
+    const merged = mergeArcadeBestScores(getArcadeScoresSyncData(), remoteScores);
+    popBest = merged.pop;
+    g2048Best = merged.g2048;
+    catcherBest = merged.catcher;
+    snakeBest = merged.snake;
+    breakerBest = merged.breaker;
+    reflexBestAvg = merged.reflex;
+    try {
+      localStorage.setItem("sc_pop_best_v1", String(popBest));
+      localStorage.setItem("sc_2048_best_v1", String(g2048Best));
+      localStorage.setItem("sc_catcher_best_v1", String(catcherBest));
+      localStorage.setItem("sc_snake_best_v1", String(snakeBest));
+      localStorage.setItem("sc_breaker_best_v1", String(breakerBest));
+      localStorage.setItem("sc_reflex_best_v1", String(reflexBestAvg));
+    } catch {}
+    if (modal?.style.display === "flex") {
+      if (g2048BestEl) g2048BestEl.innerText = `Best: ${g2048Best}`;
+      updateCatcherHud();
+      updateSnakeHud();
+      updateBreakerHud();
+      renderReflexUi();
+    }
+  }
+
+  function getGamesProgressSyncData() {
+    let progress = null;
+    try {
+      progress = JSON.parse(localStorage.getItem(GAMES_PROGRESS_KEY) || "null");
+    } catch {}
+    return {
+      progress,
+      at: Number(localStorage.getItem(GAMES_PROGRESS_AT_KEY) || "0")
+    };
+  }
+
+  function applyRemoteGamesProgressSync(packet) {
+    if (!packet || !packet.progress || typeof packet.progress !== "object") return;
+    const localAt = Number(localStorage.getItem(GAMES_PROGRESS_AT_KEY) || "0");
+    if (Number(packet.at || 0) <= localAt) return;
+    isApplyingRemoteGamesProgress = true;
+    try {
+      localStorage.setItem(GAMES_PROGRESS_KEY, JSON.stringify(packet.progress));
+      localStorage.setItem(GAMES_PROGRESS_AT_KEY, String(packet.at));
+      loadGamesProgress();
+      if (modal?.style.display === "flex") {
+        updateLiveBannersUI();
+        renderVisibleLivePane();
+      }
+      refreshActiveGameBar();
+    } catch {} finally {
+      isApplyingRemoteGamesProgress = false;
+    }
+  }
 
   function myUid() {
     return getAuth()?.currentUser?.uid || "";
@@ -1269,11 +1367,28 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
     updateArcadeResumeUi();
   }
 
+  function clearBotAndCardTimers() {
+    clearTimeout(ludoBotTimer);
+    ludoBotTimer = null;
+    clearTimeout(c4BotTimer);
+    c4BotTimer = null;
+    c4BotBusy = false;
+    clearTimeout(tttBotTimer);
+    tttBotTimer = null;
+    tttBotBusy = false;
+    clearTimeout(dotsBotTimer);
+    dotsBotTimer = null;
+    dotsBotBusy = false;
+    clearTimeout(memFlipTimer);
+    memFlipTimer = null;
+    memLock = false;
+  }
+
   function stopTransientLoops(pause = true) {
     stopAllArcadeLoops(pause);
     stopPuzzleTimer();
     intimateGames.stopLoops();
-    clearTimeout(ludoBotTimer);
+    clearBotAndCardTimers();
     saveGamesProgress();
   }
 
@@ -2301,9 +2416,16 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         renderC4Local();
         refreshActiveGameBar();
         if (!c4LocalWinner && !c4LocalDraw) {
+          const gen = c4LocalGen;
           c4BotBusy = true;
           renderC4Local();
-          setTimeout(() => {
+          clearTimeout(c4BotTimer);
+          c4BotTimer = setTimeout(() => {
+            c4BotTimer = null;
+            if (gen !== c4LocalGen || liveC4Msg?.dec?.gameData) {
+              c4BotBusy = false;
+              return;
+            }
             const bCol = pickConnect4BotCol(c4LocalBoard, "😘", "❤️");
             if (bCol >= 0) {
               const bRes = dropConnect4Disc(c4LocalBoard, bCol, "😘");
@@ -2326,6 +2448,9 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   }
 
   document.getElementById("c4-local-reset")?.addEventListener("click", () => {
+    clearTimeout(c4BotTimer);
+    c4BotTimer = null;
+    c4LocalGen++;
     liveC4Msg = null;
     activeLiveBindings.c4 = "";
     c4LocalBoard = createConnect4Board();
@@ -2344,6 +2469,10 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         return;
       }
     }
+    clearTimeout(c4BotTimer);
+    c4BotTimer = null;
+    c4BotBusy = false;
+    c4LocalGen++;
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -2482,9 +2611,16 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         renderTttLocal();
         refreshActiveGameBar();
         if (!tttLocalWinner && !tttLocalDraw) {
+          const gen = tttLocalGen;
           tttBotBusy = true;
           renderTttLocal();
-          setTimeout(() => {
+          clearTimeout(tttBotTimer);
+          tttBotTimer = setTimeout(() => {
+            tttBotTimer = null;
+            if (gen !== tttLocalGen || liveTttMsg?.dec?.gameData) {
+              tttBotBusy = false;
+              return;
+            }
             const botIdx = pickTttBotMove(tttLocalBoard, "😘", "❤️");
             if (botIdx >= 0) {
               const bRes = applyTttMove(tttLocalBoard, botIdx, "😘");
@@ -2507,6 +2643,9 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   }
 
   document.getElementById("ttt-local-reset")?.addEventListener("click", () => {
+    clearTimeout(tttBotTimer);
+    tttBotTimer = null;
+    tttLocalGen++;
     liveTttMsg = null;
     activeLiveBindings.ttt = "";
     tttLocalBoard = createInitialTttBoard();
@@ -2525,6 +2664,10 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         return;
       }
     }
+    clearTimeout(tttBotTimer);
+    tttBotTimer = null;
+    tttBotBusy = false;
+    tttLocalGen++;
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -2735,6 +2878,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         if (popScore > popBest) {
           popBest = popScore;
           try { localStorage.setItem("sc_pop_best_v1", String(popBest)); } catch {}
+          onArcadeScoresChanged?.(getArcadeScoresSyncData());
         }
         playEmotionSound("gift");
       }
@@ -2801,6 +2945,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
     if (g2048Score > g2048Best) {
       g2048Best = g2048Score;
       try { localStorage.setItem("sc_2048_best_v1", String(g2048Best)); } catch {}
+      onArcadeScoresChanged?.(getArcadeScoresSyncData());
     }
     saveGamesProgress();
     playEmotionSound(res.won || res.gameOver ? "gift" : (res.gained > 0 ? "happy" : "chime"));
@@ -2965,9 +3110,16 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
       renderDotsLocal();
       return;
     }
+    const gen = dotsLocalGen;
     dotsBotBusy = true;
     renderDotsLocal();
-    setTimeout(() => {
+    clearTimeout(dotsBotTimer);
+    dotsBotTimer = setTimeout(() => {
+      dotsBotTimer = null;
+      if (gen !== dotsLocalGen || liveDotsMsg?.dec?.gameData) {
+        dotsBotBusy = false;
+        return;
+      }
       const edge = pickDotsBotEdge(dotsLocal);
       if (!edge) {
         dotsBotBusy = false;
@@ -3096,6 +3248,9 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
   }
 
   document.getElementById("dots-local-reset")?.addEventListener("click", () => {
+    clearTimeout(dotsBotTimer);
+    dotsBotTimer = null;
+    dotsLocalGen++;
     liveDotsMsg = null;
     activeLiveBindings.dots = "";
     dotsLocal = createDotsBoxesState();
@@ -3112,6 +3267,10 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         return;
       }
     }
+    clearTimeout(dotsBotTimer);
+    dotsBotTimer = null;
+    dotsBotBusy = false;
+    dotsLocalGen++;
     const uid = myUid();
     playEmotionSound("gift");
     const res = await chat.sendEncryptedMessage({
@@ -3418,6 +3577,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
       if (catcherScore > catcherBest) {
         catcherBest = catcherScore;
         try { localStorage.setItem("sc_catcher_best_v1", String(catcherBest)); } catch {}
+        onArcadeScoresChanged?.(getArcadeScoresSyncData());
       }
       saveGamesProgress();
       playEmotionSound(catcherLives > 0 ? "gift" : "chime");
@@ -3589,6 +3749,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
       if (next.score > snakeBest) {
         snakeBest = next.score;
         try { localStorage.setItem("sc_snake_best_v1", String(snakeBest)); } catch {}
+        onArcadeScoresChanged?.(getArcadeScoresSyncData());
       }
       updateSnakeHud();
       renderSnakeFrame();
@@ -3776,6 +3937,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         if (breakerScore > breakerBest) {
           breakerBest = breakerScore;
           try { localStorage.setItem("sc_breaker_best_v1", String(breakerBest)); } catch {}
+          onArcadeScoresChanged?.(getArcadeScoresSyncData());
         }
         playEmotionSound("happy");
         break;
@@ -3921,6 +4083,9 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
 
   function startMemoryGame() {
     stopMemoryTimer();
+    clearTimeout(memFlipTimer);
+    memFlipTimer = null;
+    memLocalGen++;
     const base = MEMORY_POOL.slice(0, memPairsCount);
     memCards = shuffleCopy([...base, ...base]);
     memFlipped = [];
@@ -3971,8 +4136,12 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
               memoryStatus.innerText = `Jeet gaye! 🎉 ${memMoves} moves • ${memSeconds}s`;
             }
           } else {
+            const gen = memLocalGen;
             memLock = true;
-            setTimeout(() => {
+            clearTimeout(memFlipTimer);
+            memFlipTimer = setTimeout(() => {
+              memFlipTimer = null;
+              if (gen !== memLocalGen) return;
               memFlipped = [];
               memLock = false;
               saveGamesProgress();
@@ -4078,6 +4247,7 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
         if (!reflexBestAvg || avg < reflexBestAvg) {
           reflexBestAvg = avg;
           try { localStorage.setItem("sc_reflex_best_v1", String(reflexBestAvg)); } catch {}
+          onArcadeScoresChanged?.(getArcadeScoresSyncData());
         }
         playEmotionSound("gift");
       } else {
@@ -5099,6 +5269,16 @@ export function createGamesManager({ getAuth, chat, onCustomDeckChanged }) {
     exportCustomDecksCipher,
     applyRemoteCustomDecks,
     openWalletModal: intimateGames.openWalletModal,
-    claimWalletGift: intimateGames.claimWalletGift
+    claimWalletGift: intimateGames.claimWalletGift,
+    getWalletSyncData: intimateGames.getWalletSyncData,
+    applyRemoteWalletSync: intimateGames.applyRemoteWalletSync,
+    getCodewordsSyncData: intimateGames.getCodewordsSyncData,
+    applyRemoteCodewordsSync: intimateGames.applyRemoteCodewordsSync,
+    getIntimateLiveSyncData: intimateGames.getIntimateLiveSyncData,
+    applyRemoteIntimateLiveSync: intimateGames.applyRemoteIntimateLiveSync,
+    getArcadeScoresSyncData,
+    applyRemoteArcadeScoresSync,
+    getGamesProgressSyncData,
+    applyRemoteGamesProgressSync
   };
 }

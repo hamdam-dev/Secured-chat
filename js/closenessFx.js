@@ -8,6 +8,7 @@ import {
   createSymbolicSyncId,
   shouldEmitChocolateLiveSync
 } from "../shared/featuresLogic.js";
+import { escapeHtml, playIntimateSound, playChocolateStageAudio } from "./crypto.js";
 
 let svgSeq = 0;
 function nextId(prefix) {
@@ -273,7 +274,8 @@ function buildAmbientShowerHtml(modeKey) {
   return html;
 }
 
-function buildFxStageBody(modeKey, caption) {
+function buildFxStageBody(modeKey, rawCaption) {
+  const caption = escapeHtml(rawCaption || "");
   const ambient = buildAmbientShowerHtml(modeKey);
 
   if (modeKey === "hug") {
@@ -473,6 +475,7 @@ export function playClosenessAnimation(mode = "heartbeat", captionOverride = "",
   if (symbolicSceneId) {
     const sym = SYMBOLIC_INTERACTIVE_SCENES.find(s => s.id === symbolicSceneId);
     if (sym) {
+      if (!opts?.silent) playIntimateSound(sym.id);
       stage.className = `closeness-fx-stage fx-symbolic-stage${prefersReducedMotion() ? " fx-reduced" : ""}`;
       const symAmbient = buildAmbientShowerHtml(sym.fx || "honey_drip");
       stage.innerHTML = `
@@ -481,7 +484,7 @@ export function playClosenessAnimation(mode = "heartbeat", captionOverride = "",
         <div class="fx-symbolic-centerpiece" style="--sym-p:1;--sym-approach:1;--sym-immerse:1;--sym-peak:1;--sym-swirl:0px;">
           ${buildSymbolicSceneSvg(sym.id)}
         </div>
-        <div class="fx-caption-pill">${captionOverride || sym.defaultCaption}</div>
+        <div class="fx-caption-pill">${escapeHtml(captionOverride || sym.defaultCaption)}</div>
       `;
       host.appendChild(stage);
       activeFxStage = stage;
@@ -496,6 +499,7 @@ export function playClosenessAnimation(mode = "heartbeat", captionOverride = "",
     }
   }
 
+  if (!opts?.silent) playIntimateSound(validMode.key);
   const caption = captionOverride || validMode.caption;
   stage.innerHTML = buildFxStageBody(validMode.key, caption);
 
@@ -1051,6 +1055,9 @@ export function mountInteractiveSymbolicScene(hostEl, {
       peakBursted = true;
       spawnBurstParticles(stageWrap, [Array.from(activeScene.icon || "🍯")[0] || "🍯", "✨", "💖", "💛"]);
       try { navigator.vibrate?.([24, 40, 28]); } catch {}
+      if (!isPreview && (isHolding || partnerLive || isLiveStage)) {
+        playChocolateStageAudio(activeScene.id, "peak");
+      }
       if (typeof onPeak === "function") onPeak(activeScene, partnerLive);
     } else if (!m.isPeak && m.p < 0.84) {
       peakBursted = false;
@@ -1071,6 +1078,7 @@ export function mountInteractiveSymbolicScene(hostEl, {
     if (holding) {
       isAutoPlaying = false;
       syncAutoBtnUi();
+      playChocolateStageAudio(activeScene.id, "hold");
     }
     if (holdBtn) {
       holdBtn.classList.toggle("active", holding);
@@ -1313,16 +1321,16 @@ export function openInteractiveLiveStage({
   overlay.id = "chocolate-live-stage";
   overlay.className = "chocolate-live-stage-backdrop";
   overlay.innerHTML = `
-    <div class="chocolate-live-stage-card" role="dialog" aria-modal="true" aria-label="${scene.title} live stage">
+    <div class="chocolate-live-stage-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(scene.title)} live stage">
       <div class="live-stage-head">
         <div class="live-stage-title-wrap">
-          <span class="live-stage-title">${scene.icon} ${scene.title}</span>
+          <span class="live-stage-title">${escapeHtml(scene.icon)} ${escapeHtml(scene.title)}</span>
           <span class="live-stage-badge">${isFromPartner ? "💛 Partner Invited You Live!" : "🟢 Live Two-Way Sync"}</span>
         </div>
         <button type="button" class="ep-close-btn live-stage-close" aria-label="Close live stage">✕</button>
       </div>
       <div class="live-stage-mount"></div>
-      <div class="live-stage-caption">${caption || scene.defaultCaption}</div>
+      <div class="live-stage-caption">${escapeHtml(caption || scene.defaultCaption)}</div>
       <div class="live-stage-footer">
         ${onSendCard ? `<button type="button" class="game-mini-btn active live-stage-send-btn">💌 Send Card to Chat</button>` : ""}
         ${onWarmBack ? `<button type="button" class="game-mini-btn sym-warm-back-btn live-stage-warm-btn">💓 Send Warmth Back</button>` : ""}
@@ -1364,10 +1372,13 @@ export function openInteractiveLiveStage({
     closeInteractiveLiveStage({ emitSync: onSyncEmit });
   });
   overlay.querySelector(".live-stage-warm-btn")?.addEventListener("click", async () => {
+    playChocolateStageAudio(scene.id, "warm");
     if (typeof onWarmBack === "function") {
       await onWarmBack({ scene, syncId: resolvedSyncId });
     }
   });
+
+  playChocolateStageAudio(scene.id, "open");
 
   if (!isFromPartner && typeof onSyncEmit === "function") {
     onSyncEmit({

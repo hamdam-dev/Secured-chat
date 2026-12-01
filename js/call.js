@@ -980,13 +980,16 @@ export function createCallManager({
       }, 60000);
     } catch (err) {
       stopRingback();
+      const failedCallId = currentCallId;
       const statusEl = document.getElementById("call-status-text");
       if (statusEl) {
         statusEl.innerText = err?.name === "NotAllowedError"
           ? "⚠️ Mic/Camera permission Allow karein!"
           : "⚠️ Call connect nahi ho saki";
       }
-      setTimeout(() => endCall(true), 1600);
+      setTimeout(() => {
+        if (currentCallId && currentCallId === failedCallId) endCall(true);
+      }, 1600);
     }
   }
 
@@ -1059,13 +1062,16 @@ export function createCallManager({
       sendSignalField("callAnswer", { callId: currentCallId, iceGen: localIceGen, sdp: ans });
       window.AndroidCallBridge?.startProximity?.(isSpeaker);
     } catch (err) {
+      const failedCallId = currentCallId;
       const statusEl = document.getElementById("call-status-text");
       if (statusEl) {
         statusEl.innerText = err?.name === "NotAllowedError"
           ? "⚠️ Mic/Camera permission Allow karein!"
           : "⚠️ Call accept nahi ho saki";
       }
-      setTimeout(() => endCall(true), 1600);
+      setTimeout(() => {
+        if (currentCallId && currentCallId === failedCallId) endCall(true);
+      }, 1600);
     }
   }
 
@@ -1245,8 +1251,11 @@ export function createCallManager({
         facingMode = prevFacing;
         ns = await openCam(facingMode);
       }
-      const newTrack = ns.getVideoTracks()[0];
-      if (!newTrack) return;
+      const newTrack = ns?.getVideoTracks()?.[0];
+      if (!newTrack) {
+        facingMode = prevFacing;
+        return;
+      }
       newTrack.enabled = !isCamOff;
       localStream.addTrack(newTrack);
       localVideo.muted = true;
@@ -1255,7 +1264,12 @@ export function createCallManager({
       updateMirrorState();
       await syncOutgoingVideoTrack();
       await applyAudioVoiceOptimization();
-    } catch {}
+    } catch {
+      facingMode = prevFacing;
+      localVideo.srcObject = null;
+      const statusEl = document.getElementById("call-status-text");
+      if (statusEl) statusEl.innerText = "⚠️ Camera switch failed";
+    }
   });
 
   document.getElementById("call-speaker-btn").addEventListener("click", async function () {

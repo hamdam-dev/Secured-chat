@@ -17,7 +17,7 @@ export const NIGHT_DESIRES = [
 ];
 
 export const DISGUISE_SKINS = [
-  { key: "notepad", label: "📝 Classic Notepad", title: "My Notes", placeholder: "Yahan apne notes likhein..." },
+  { key: "notepad", label: "📝 Classic Notepad", title: "My Notes", placeholder: "Write your notes here..." },
   { key: "todo", label: "✅ Daily Tasks", title: "Daily To-Do", placeholder: "1. Morning walk\n2. Groceries\n3. Call home..." },
   { key: "shopping", label: "🛒 Shopping List", title: "Grocery List", placeholder: "- Milk\n- Eggs\n- Coffee\n- Fruits..." }
 ];
@@ -774,11 +774,12 @@ export function buildMoodThemeMatrix() {
       const darkSentA = mixHex(mood.tone, base.accentMix, baseKey === "rose-gold" ? 0.25 : 0.14);
       const darkSentB = mixHex(mood.deep, mood.tone, 0.55);
 
-      const lightCanvasTop = mixHex(base.lightCanvasA, mood.soft, 0.16);
-      const lightCanvasBot = mixHex(base.lightCanvasB, mood.soft, 0.28);
-      const lightSurface = "#ffffff";
-      const lightAccent = mixHex(mood.tone, baseKey === "rose-gold" ? "#a94f4f" : mood.tone, 0.35);
-      const lightSentA = mixHex(mood.soft, mood.tone, 0.42);
+      const lightCanvasTop = mixHex(base.lightCanvasA, mood.soft, 0.34);
+      const lightCanvasBot = mixHex(base.lightCanvasB, mood.soft, 0.52);
+      const lightSurface = mixHex("#ffffff", mood.soft, 0.14);
+      const lightElevated = mixHex("#ffffff", mood.soft, 0.24);
+      const lightAccent = mixHex(mood.tone, baseKey === "rose-gold" ? "#a94f4f" : base.accentMix, 0.25);
+      const lightSentA = mixHex(mood.soft, mood.tone, 0.48);
       const lightSentB = lightAccent;
 
       matrix[id] = {
@@ -808,7 +809,7 @@ export function buildMoodThemeMatrix() {
           "--theme-pill-bg": rgbaFromHex(darkElevated, 0.92),
           "--theme-pill-text": mixHex(darkAccent, "#f9eef2", 0.35),
           "--theme-wall-color": darkAccent,
-          "--theme-wall-opacity": "0.12",
+          "--theme-wall-opacity": "0.14",
           "--glow-a": rgbaFromHex(darkAccent, 0.85),
           "--glow-b": rgbaFromHex(mood.soft, 0.72),
           "--glow-c": rgbaFromHex(base.accentMix, 0.82)
@@ -816,24 +817,24 @@ export function buildMoodThemeMatrix() {
         light: {
           "--theme-canvas": `linear-gradient(165deg, ${lightCanvasTop} 0%, ${lightCanvasBot} 100%)`,
           "--theme-surface": lightSurface,
-          "--theme-elevated": mixHex("#ffffff", lightCanvasTop, 0.55),
-          "--theme-hdr": rgbaFromHex("#ffffff", 0.90),
-          "--theme-dock": rgbaFromHex("#ffffff", 0.92),
-          "--theme-hdr-border": rgbaFromHex(lightAccent, 0.26),
+          "--theme-elevated": lightElevated,
+          "--theme-hdr": rgbaFromHex(lightSurface, 0.92),
+          "--theme-dock": rgbaFromHex(lightElevated, 0.94),
+          "--theme-hdr-border": rgbaFromHex(lightAccent, 0.28),
           "--theme-hdr-title": mixHex(lightAccent, "#2c1120", 0.28),
           "--theme-accent": lightAccent,
           "--theme-accent-strong": lightAccent,
           "--theme-sent": `linear-gradient(135deg, ${lightSentA}, ${lightSentB})`,
           "--theme-sent-text": "#ffffff",
-          "--theme-recv": "rgba(255, 255, 255, 0.95)",
+          "--theme-recv": rgbaFromHex(lightSurface, 0.96),
           "--theme-recv-text": "#2a1721",
-          "--theme-recv-border": rgbaFromHex(lightAccent, 0.24),
-          "--theme-input-wrap": mixHex("#ffffff", lightCanvasTop, 0.72),
+          "--theme-recv-border": rgbaFromHex(lightAccent, 0.26),
+          "--theme-input-wrap": rgbaFromHex("#ffffff", 0.88),
           "--theme-input-border": rgbaFromHex(lightAccent, 0.34),
-          "--theme-pill-bg": mixHex("#ffffff", lightCanvasTop, 0.6),
+          "--theme-pill-bg": mixHex("#ffffff", mood.soft, 0.26),
           "--theme-pill-text": mixHex(lightAccent, "#2c1120", 0.25),
           "--theme-wall-color": lightAccent,
-          "--theme-wall-opacity": "0.13",
+          "--theme-wall-opacity": "0.17",
           "--glow-a": rgbaFromHex(lightAccent, 0.72),
           "--glow-b": rgbaFromHex(mood.soft, 0.86),
           "--glow-c": rgbaFromHex(base.accentMix, 0.76)
@@ -899,22 +900,309 @@ export const ROMANTIC_WALLPAPER_ITEMS = [
   { text: "Jan 💖", size: "bg-big" },
   { text: "Mino ❤️", size: "bg-big" },
   { text: "Noor-e-Nazar 💫", size: "bg-small" },
-  { text: "جاناں ❤️", size: "bg-big" },
-  { text: "مینو 💕", size: "bg-big" },
-  { text: "زما ژوند 🌸", size: "bg-med" },
-  { text: "زما زړه 💖", size: "bg-med" },
-  { text: "چن ماہی 🌙", size: "bg-small" },
-  { text: "سوھنا یار 🥰", size: "bg-small" },
-  { text: "میری جان 💘", size: "bg-big" },
-  { text: "زما جانانه 🌹", size: "bg-small" },
-  { text: "تاسو زما هر څه یئ 🌷", size: "bg-small" },
-  { text: "ہمیشہ ساتھ ♾️", size: "bg-small" },
-  { text: "میرا ڈھولن 💞", size: "bg-small" },
+  { text: "Janaana ❤️", size: "bg-big" },
+  { text: "Mino Jaan 💕", size: "bg-big" },
+  { text: "Zama Zwand 🌸", size: "bg-med" },
+  { text: "Zama Zrah 💖", size: "bg-med" },
+  { text: "Chan Mahi 🌙", size: "bg-small" },
+  { text: "Sohna Yaar 🥰", size: "bg-small" },
+  { text: "Meri Jaan 💘", size: "bg-big" },
+  { text: "Zama Janana 🌹", size: "bg-small" },
+  { text: "Taaso Zama Har Sa Yai 🌷", size: "bg-small" },
+  { text: "Hamesha Saath ♾️", size: "bg-small" },
+  { text: "Mera Dholan 💞", size: "bg-small" },
   { text: "Janan & Mino 💖", size: "bg-med" },
   { text: "Mino & Janan Forever ♾️", size: "bg-med" },
-  { text: "رب راکھا 🤲", size: "bg-small" },
+  { text: "Rab Rakha 🤲", size: "bg-small" },
   { text: "Sweet Mino 🍯", size: "bg-small" }
 ];
+
+// =========================================
+// UNIVERSAL LIVE-SYNC PURE HELPERS
+// =========================================
+
+export function createClientSessionId(nowMs = Date.now(), rand = Math.random()) {
+  const t = Math.max(0, Math.floor(Number(nowMs) || 0)).toString(36);
+  const r = Math.floor((Number(rand) || 0) * 1679616).toString(36).padStart(4, "0");
+  return `cli_${t}_${r}`;
+}
+
+export function shouldApplySyncPacket(packet, ownClientId = "", lastAppliedAt = 0) {
+  if (!packet || typeof packet !== "object") return false;
+  const ts = Number(packet.at || packet.ts || packet.updatedAt || 0);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  if (ownClientId && packet.clientId && packet.clientId === ownClientId) return false;
+  return ts > Number(lastAppliedAt || 0);
+}
+
+export function mergeSyncedCollection(
+  localList = [],
+  remoteList = [],
+  localTombstones = {},
+  remoteTombstones = {},
+  maxItems = 50
+) {
+  const deletedMap = {};
+  const ingestTombstones = src => {
+    if (!src || typeof src !== "object") return;
+    for (const [id, ts] of Object.entries(src)) {
+      const cleanId = String(id || "").trim();
+      const t = Number(ts || 0);
+      if (!cleanId || !Number.isFinite(t) || t <= 0) continue;
+      if (!deletedMap[cleanId] || t > deletedMap[cleanId]) {
+        deletedMap[cleanId] = t;
+      }
+    }
+  };
+  ingestTombstones(localTombstones);
+  ingestTombstones(remoteTombstones);
+
+  const byId = new Map();
+  const ingestItems = arr => {
+    if (!Array.isArray(arr)) return;
+    for (const raw of arr) {
+      if (!raw || typeof raw !== "object") continue;
+      const id = String(raw.id || "").trim();
+      if (!id) continue;
+      const itemTs = Number(raw.updatedAt || raw.at || raw.ts || raw.redeemedAt || 0);
+      const delTs = deletedMap[id] || 0;
+      if (delTs && delTs >= itemTs) continue;
+      const prev = byId.get(id);
+      const prevTs = prev ? Number(prev.updatedAt || prev.at || prev.ts || prev.redeemedAt || 0) : -1;
+      if (!prev || itemTs >= prevTs) {
+        byId.set(id, raw);
+      }
+    }
+  };
+  ingestItems(localList);
+  ingestItems(remoteList);
+
+  const items = [...byId.values()]
+    .sort((a, b) => {
+      const ta = Number(a.updatedAt || a.at || a.ts || 0);
+      const tb = Number(b.updatedAt || b.at || b.ts || 0);
+      return tb - ta;
+    })
+    .slice(0, Math.max(1, Number(maxItems || 50)));
+
+  // Prune tombstones to most recent 120 entries so Firestore docs stay compact
+  const prunedEntries = Object.entries(deletedMap)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 120);
+  const tombstones = Object.fromEntries(prunedEntries);
+
+  return { items, tombstones };
+}
+
+export function mergeArcadeBestScores(localScores = {}, remoteScores = {}) {
+  const highKeys = ["pop", "g2048", "catcher", "snake", "breaker"];
+  const out = {};
+  for (const k of highKeys) {
+    const a = Math.max(0, Number(localScores?.[k] || 0));
+    const b = Math.max(0, Number(remoteScores?.[k] || 0));
+    out[k] = Math.max(a, b);
+  }
+  const ra = Number(localScores?.reflex || 0);
+  const rb = Number(remoteScores?.reflex || 0);
+  if (ra > 0 && rb > 0) out.reflex = Math.min(ra, rb);
+  else if (ra > 0) out.reflex = ra;
+  else if (rb > 0) out.reflex = rb;
+  else out.reflex = 0;
+  return out;
+}
+
+export function mergeKeyedNumericCounters(localObj = {}, remoteObj = {}, localUpdatedAt = 0, remoteUpdatedAt = 0) {
+  const lTs = Number(localUpdatedAt || 0);
+  const rTs = Number(remoteUpdatedAt || 0);
+  if (rTs > lTs && remoteObj && typeof remoteObj === "object") {
+    const clean = {};
+    for (const [k, v] of Object.entries(remoteObj)) {
+      clean[k] = Math.max(0, Number(v || 0));
+    }
+    return clean;
+  }
+  const merged = {};
+  const keys = new Set([...Object.keys(localObj || {}), ...Object.keys(remoteObj || {})]);
+  for (const k of keys) {
+    merged[k] = Math.max(0, Number(localObj?.[k] || 0), Number(remoteObj?.[k] || 0));
+  }
+  return merged;
+}
+
+export function resolveSyncedTimerLeft(endAtMs = 0, running = false, fallbackSec = 0, nowMs = Date.now()) {
+  if (!running) return Math.max(0, Math.round(Number(fallbackSec || 0)));
+  const end = Number(endAtMs || 0);
+  if (!Number.isFinite(end) || end <= 0) return Math.max(0, Math.round(Number(fallbackSec || 0)));
+  return Math.max(0, Math.ceil((end - Number(nowMs || Date.now())) / 1000));
+}
+
+export const ROMANTIC_WALLPAPER_EMOJIS = [
+  "😘", "💋", "🫂", "🤗", "👩‍❤️‍💋‍👨", "💏", "🫶", "❤️",
+  "💖", "💕", "💓", "💗", "💘", "💝", "💞", "❣️",
+  "❤️‍🔥", "🥰", "😍", "🥹", "😗", "😚", "😽", "🧸",
+  "🌹", "🌺", "🌸", "🌷", "🍫", "🍯", "🍓", "🍒",
+  "✨", "💫", "🦋", "🌙", "💍", "💌", "♾️", "🎀",
+  "🫧", "🤍", "💟", "♥️", "😘", "🫂", "💋", "🤗",
+  "💏", "💖", "🫶", "💕", "👩‍❤️‍💋‍👨", "❤️", "🌹", "🧸",
+  "😘", "💓", "🫂", "💋", "🥰", "💞", "✨", "🍫",
+  "🍯", "🤗", "💘", "🫶", "😚", "❤️‍🔥", "🌸", "💝",
+  "😘", "🫂", "💋", "💖"
+];
+
+function createSeededRng(seed = 20261201) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function halton(index, base) {
+  let result = 0;
+  let f = 1 / base;
+  let i = index;
+  while (i > 0) {
+    result += f * (i % base);
+    i = Math.floor(i / base);
+    f /= base;
+  }
+  return result;
+}
+
+export function buildRoughWallpaperLayout(
+  phraseItems = ROMANTIC_WALLPAPER_ITEMS,
+  emojiItems = ROMANTIC_WALLPAPER_EMOJIS,
+  seed = 77319
+) {
+  const rand = createSeededRng(seed);
+  const srcList = (Array.isArray(phraseItems) ? phraseItems : []).map(item => ({
+    text: String(item?.text || ""),
+    size: item?.size || "bg-med"
+  }));
+  // Deterministic shuffle so phrases flow in organic varied order
+  for (let i = srcList.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [srcList[i], srcList[j]] = [srcList[j], srcList[i]];
+  }
+
+  // Spread phrases gracefully across left-side and right-side staggered organic pockets (never aligned in columns, never dumped in center)
+  const n = srcList.length;
+  const bandCount = Math.max(1, Math.ceil(n / 2));
+  const placedPhraseBoxes = [];
+  const finalPhrases = [];
+
+  for (let i = 0; i < n; i++) {
+    const item = srcList[i];
+    const rawLen = item.text.length;
+    const estWidth = Math.min(34, Math.max(11, rawLen * 1.38));
+    const maxLeft = Math.max(20, 94 - estWidth);
+    const bandIdx = Math.floor(i / 2);
+    const isLeftSide = (i + bandIdx) % 2 === 0;
+
+    // Alternating organic X ranges with generous overlap-free jitter so it looks rough & natural without grid columns
+    const zoneMin = isLeftSide ? 3 : Math.min(maxLeft - 6, 46);
+    const zoneMax = isLeftSide ? Math.min(maxLeft, 44) : maxLeft;
+    const bandTop = 5 + (bandIdx / Math.max(1, bandCount - 1)) * 86;
+
+    let bestLeft = zoneMin + rand() * Math.max(4, zoneMax - zoneMin);
+    let bestTop = Math.max(4.5, Math.min(92.5, bandTop + (rand() - 0.5) * 3.8 + (isLeftSide ? -0.9 : 1.1)));
+    let bestClearance = -999;
+
+    for (let c = 0; c < 20; c++) {
+      const candLeft = zoneMin + rand() * Math.max(4, zoneMax - zoneMin);
+      const candTop = Math.max(4.5, Math.min(92.5, bandTop + (rand() - 0.5) * 4.2 + (isLeftSide ? -1.1 : 1.3)));
+      let minClear = 999;
+      for (const box of placedPhraseBoxes) {
+        const dx = Math.max(0, Math.abs((candLeft + estWidth * 0.5) - (box.left + box.w * 0.5)) - (estWidth + box.w) * 0.5);
+        const dy = Math.abs(candTop - box.top);
+        const score = dx + dy * 3.6;
+        if (score < minClear) minClear = score;
+      }
+      if (minClear > bestClearance) {
+        bestClearance = minClear;
+        bestLeft = candLeft;
+        bestTop = candTop;
+      }
+    }
+
+    const rot = Math.round(((rand() - 0.5) * 24) * 10) / 10; // Cute editorial tilt: -12deg .. +12deg
+    const opacityMult = Math.round((0.88 + rand() * 0.28) * 100) / 100;
+    placedPhraseBoxes.push({ left: bestLeft, top: bestTop, w: estWidth });
+    finalPhrases.push({
+      text: item.text,
+      size: item.size,
+      top: Number(bestTop.toFixed(1)),
+      left: Number(bestLeft.toFixed(1)),
+      rot,
+      opacityMult
+    });
+  }
+
+  // Place abundant cute kiss/hug/heart emojis ONLY in clear open pockets around phrases (zero text collisions!)
+  const placedEmojis = [];
+  const emojis = [];
+  const rawEmojis = Array.isArray(emojiItems) ? emojiItems : [];
+  for (let idx = 0; idx < rawEmojis.length; idx++) {
+    const emoji = rawEmojis[idx];
+    const baseTop = 3 + halton(idx + 11, 3) * 92;
+    const baseLeft = 2.5 + halton(idx + 11, 2) * 91;
+
+    let bestTop = baseTop;
+    let bestLeft = baseLeft;
+    let bestScore = -999;
+
+    for (let c = 0; c < 24; c++) {
+      const candTop = Math.max(3, Math.min(95, (c === 0 ? baseTop : 3 + rand() * 92)));
+      const candLeft = Math.max(2.5, Math.min(94, (c === 0 ? baseLeft : 2.5 + rand() * 91.5)));
+
+      let minScore = 999;
+      // Keep clean aura away from every phrase box
+      for (const box of placedPhraseBoxes) {
+        const horizPad = 3.2;
+        const dxEdge = Math.max(0, box.left - horizPad - candLeft, candLeft - (box.left + box.w + horizPad));
+        const dyEdge = Math.max(0, Math.abs(candTop - box.top) - 4.2);
+        const clearance = Math.hypot(dxEdge, dyEdge * 2.2);
+        const penalty = (dxEdge === 0 && dyEdge === 0) ? -25 : clearance;
+        if (penalty < minScore) minScore = penalty;
+      }
+      // Keep clean spacing from neighboring emojis so emojis don't pile in clusters
+      for (const em of placedEmojis) {
+        const dist = Math.hypot(candLeft - em.left, (candTop - em.top) * 1.4);
+        if (dist < 7.2) {
+          minScore = Math.min(minScore, dist - 8.0);
+        } else {
+          minScore = Math.min(minScore, dist);
+        }
+      }
+
+      if (minScore > bestScore) {
+        bestScore = minScore;
+        bestLeft = candLeft;
+        bestTop = candTop;
+      }
+    }
+
+    const size = Math.round(14 + rand() * 7); // Clean 14px .. 21px cute doodle scale
+    const rot = Math.round(((rand() - 0.5) * 36) * 10) / 10; // Cute -18deg .. +18deg
+    const opacityMult = Math.round((0.86 + rand() * 0.34) * 100) / 100;
+    placedEmojis.push({ left: bestLeft, top: bestTop });
+    emojis.push({
+      emoji,
+      top: Number(bestTop.toFixed(1)),
+      left: Number(bestLeft.toFixed(1)),
+      size,
+      rot,
+      opacityMult
+    });
+  }
+
+  return { phrases: finalPhrases, emojis };
+}
+
+
 
 
 

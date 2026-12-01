@@ -44,7 +44,15 @@ import {
   getMoodSoundSpec,
   resolveMoodThemeTokens,
   normalizeAtmosphereSyncPayload,
-  shouldApplyAtmosphereSync
+  shouldApplyAtmosphereSync,
+  createClientSessionId,
+  shouldApplySyncPacket,
+  mergeSyncedCollection,
+  mergeArcadeBestScores,
+  mergeKeyedNumericCounters,
+  resolveSyncedTimerLeft,
+  ROMANTIC_WALLPAPER_EMOJIS,
+  buildRoughWallpaperLayout
 } from "../shared/featuresLogic.js";
 
 test("catalogs expose 4 secret vibes, 5 desires, 3 disguise skins, 4 themes, 4 ambience modes, 5 poses", () => {
@@ -325,12 +333,127 @@ test("64 mood themes matrix (4 base themes x 16 moods), 16 mood sounds, live syn
   assert.equal(shouldApplyAtmosphereSync({ ...pkt, syncEnabled: false }, "u1", 0), false);
   assert.equal(normalizeAtmosphereSyncPayload({ moodKey: "bad", luxuryTheme: "bad", at: now }), null);
 
-  // Expanded romantic wallpaper catalog preserves original names and adds new ones
+  // Expanded romantic wallpaper catalog preserves original names and stays 100% pure Roman English
   assert.equal(ROMANTIC_WALLPAPER_ITEMS.length, 36);
   assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Janan")));
   assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Zargoo")));
   assert.ok(ROMANTIC_WALLPAPER_ITEMS.some(i => i.text.includes("Qalb-e-Janan")));
+  for (const item of ROMANTIC_WALLPAPER_ITEMS) {
+    assert.equal(/[\u0600-\u06FF]/.test(item.text), false, `Expected pure Roman English for "${item.text}"`);
+  }
+
+  // Light Mode (isDark = false) produces distinct mood-tinted canvases across moods
+  const lightHappy = resolveMoodThemeTokens("midnight-velvet", "happy", false);
+  const lightRomantic = resolveMoodThemeTokens("midnight-velvet", "romantic", false);
+  const lightSleepy = resolveMoodThemeTokens("midnight-velvet", "sleepy", false);
+  assert.notEqual(lightHappy["--theme-canvas"], lightRomantic["--theme-canvas"]);
+  assert.notEqual(lightHappy["--theme-surface"], lightSleepy["--theme-surface"]);
 });
+
+test("English disguise skins and universal live-sync pure helpers (collections, tombstones, arcade scores, counters, timers)", () => {
+  assert.equal(DISGUISE_SKINS[0].placeholder, "Write your notes here...");
+  assert.ok(!/Yahan|likhein/i.test(DISGUISE_SKINS[0].placeholder));
+
+  const cliA = createClientSessionId(1_700_000_000_000, 0.1234);
+  const cliB = createClientSessionId(1_700_000_000_001, 0.5678);
+  assert.ok(cliA.startsWith("cli_"));
+  assert.notEqual(cliA, cliB);
+
+  const pkt = { clientId: cliB, at: 5000, value: "ok" };
+  assert.equal(shouldApplySyncPacket(pkt, cliA, 4000), true);
+  assert.equal(shouldApplySyncPacket(pkt, cliB, 4000), false);
+  assert.equal(shouldApplySyncPacket(pkt, cliA, 5000), false);
+  assert.equal(shouldApplySyncPacket(null, cliA, 0), false);
+
+  // Merge collections concurrently without losing items, honoring tombstones
+  const merged = mergeSyncedCollection(
+    [
+      { id: "v1", text: "Local Note", at: 100 },
+      { id: "v2", text: "Deleted Remotely", at: 150 },
+      { id: "v3", text: "Newer Local", at: 400 }
+    ],
+    [
+      { id: "v3", text: "Older Remote", at: 300 },
+      { id: "v4", text: "Partner Note", at: 350 }
+    ],
+    {},
+    { v2: 200 },
+    10
+  );
+  assert.deepEqual(
+    merged.items.map(x => x.id),
+    ["v3", "v4", "v1"]
+  );
+  assert.equal(merged.items[0].text, "Newer Local");
+  assert.equal(merged.tombstones.v2, 200);
+
+  // Arcade scores: highest wins except reflex (lowest non-zero ms wins)
+  const best = mergeArcadeBestScores(
+    { pop: 40, g2048: 512, catcher: 12, snake: 10, breaker: 30, reflex: 245 },
+    { pop: 35, g2048: 1024, catcher: 20, snake: 8, breaker: 45, reflex: 210 }
+  );
+  assert.deepEqual(best, {
+    pop: 40,
+    g2048: 1024,
+    catcher: 20,
+    snake: 10,
+    breaker: 45,
+    reflex: 210
+  });
+  assert.equal(mergeArcadeBestScores({ reflex: 0 }, { reflex: 320 }).reflex, 320);
+
+  // Keyed numeric counters + clock-based countdown resolution
+  const counters = mergeKeyedNumericCounters({ kisses: 4, honey: 2 }, { kisses: 3, honey: 5 }, 100, 100);
+  assert.deepEqual(counters, { kisses: 4, honey: 5 });
+
+  assert.equal(resolveSyncedTimerLeft(10_000, true, 60, 7_500), 3);
+  assert.equal(resolveSyncedTimerLeft(10_000, true, 60, 12_000), 0);
+  assert.equal(resolveSyncedTimerLeft(10_000, false, 42, 7_500), 42);
+});
+
+test("buildRoughWallpaperLayout scatters phrases unaligned with abundant hug/kiss/love emojis", () => {
+  assert.ok(ROMANTIC_WALLPAPER_EMOJIS.length >= 70);
+  for (const em of ["😘", "💋", "🫂", "🤗", "👩‍❤️‍💋‍👨", "💏", "🫶", "❤️"]) {
+    assert.ok(ROMANTIC_WALLPAPER_EMOJIS.includes(em), `Missing romantic emoji ${em}`);
+  }
+
+  const layout = buildRoughWallpaperLayout();
+  assert.equal(layout.phrases.length, 36);
+  assert.equal(layout.emojis.length, ROMANTIC_WALLPAPER_EMOJIS.length);
+
+  // Phrases should NOT be snapped to 3 rigid vertical columns
+  const distinctLeftBuckets = new Set(layout.phrases.map(p => Math.round(p.left / 4)));
+  assert.ok(distinctLeftBuckets.size >= 10, `Expected unaligned horizontal spread, got ${distinctLeftBuckets.size}`);
+  const distinctAngles = new Set(layout.phrases.map(p => Math.round(p.rot)));
+  assert.ok(distinctAngles.size >= 12, `Expected varied cute angles, got ${distinctAngles.size}`);
+  // Both left and right regions are populated rather than dumped in the middle
+  assert.ok(layout.phrases.some(p => p.left < 18));
+  assert.ok(layout.phrases.some(p => p.left > 48));
+
+  for (const p of layout.phrases) {
+    assert.ok(p.top >= 2 && p.top <= 95);
+    assert.ok(p.left >= 1 && p.left <= 84);
+  }
+  for (let i = 0; i < layout.phrases.length; i++) {
+    for (let j = i + 1; j < layout.phrases.length; j++) {
+      const a = layout.phrases[i];
+      const b = layout.phrases[j];
+      const tooClose = Math.abs(a.top - b.top) < 3.5 && Math.abs(a.left - b.left) < 12;
+      assert.equal(tooClose, false, `Phrases "${a.text}" and "${b.text}" overlapped`);
+    }
+  }
+  for (const e of layout.emojis) {
+    assert.ok(e.top >= 1 && e.top <= 97);
+    assert.ok(e.left >= 1 && e.left <= 96);
+    assert.ok(e.size >= 12 && e.size <= 28);
+  }
+
+  // Deterministic across runs
+  const layout2 = buildRoughWallpaperLayout();
+  assert.deepEqual(layout, layout2);
+});
+
+
 
 
 

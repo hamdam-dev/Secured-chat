@@ -6,7 +6,8 @@ import {
   doc, setDoc, getDocs, deleteDoc, updateDoc, where, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
-import { playEmotionSound, playMoodSound } from "./crypto.js";
+import { playEmotionSound, playMoodSound, encryptPayload, decryptPayload } from "./crypto.js";
+import { setNightAmbienceListener, startNightAmbience } from "./ambience.js";
 import { createNotesManager } from "./notes.js";
 import { createNotificationManager } from "./notifications.js";
 import { createChatManager } from "./chat.js";
@@ -24,12 +25,14 @@ import {
   MOOD_SOUND_SPECS,
   PERIOD_SYMPTOMS,
   PERIOD_CARE_PACKAGES,
-  ROMANTIC_WALLPAPER_ITEMS,
+  buildRoughWallpaperLayout,
   calculatePeriodPhase,
   resolveNightMoodKey,
   resolveMoodThemeTokens,
   normalizeAtmosphereSyncPayload,
-  shouldApplyAtmosphereSync
+  shouldApplyAtmosphereSync,
+  createClientSessionId,
+  shouldApplySyncPacket
 } from "../shared/featuresLogic.js";
 
 const THEME_KEY = "sc_dark_mode_v1";
@@ -45,6 +48,8 @@ const WALL_DIM_KEY = "sc_wall_dim_v1";
 const PULSE_SEEN_KEY = "sc_last_pulse_seen_v1";
 const TOGETHER_PULSE_SEEN_KEY = "sc_last_together_pulse_v1";
 const CLEAR_SEEN_KEY = "sc_last_clear_seen_v1";
+const PERSONALIZATION_META_KEY = "sc_personalization_meta_v1";
+const MY_CLIENT_ID = createClientSessionId();
 
 let firebaseConfig = window.__FIREBASE_CONFIG__ || {};
 if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
@@ -91,6 +96,7 @@ let isPartnerOnline = false;
 let heartbeatInt = null;
 let unsubStatus = null;
 let isFirstStatusLoad = true;
+let statusSnapshotQueue = Promise.resolve();
 let lastAtmosphereAppliedAt = 0;
 let partnerTypingTimeout = null;
 let lastPulseSeen = Number(localStorage.getItem(PULSE_SEEN_KEY) || 0);
@@ -99,6 +105,64 @@ let lastClearSeen = Number(localStorage.getItem(CLEAR_SEEN_KEY) || 0);
 const signalState = { lastOfferTs: 0, lastAnswerTs: 0, lastHangupTs: 0 };
 
 let partnerPeriodCfg = null;
+let lastNotesSyncAt = 0;
+let lastVaultSyncAt = 0;
+let lastWalletSyncAt = 0;
+let lastStarredSyncAt = 0;
+let lastCodewordsSyncAt = 0;
+let lastQuickReactsSyncAt = 0;
+let lastDisappearSyncAt = 0;
+let lastPersonalizationSyncAt = 0;
+let lastAmbienceSyncAt = 0;
+let lastIntimateSyncAt = 0;
+let lastArcadeSyncAt = 0;
+let lastGamesProgressSyncAt = 0;
+let lastClosenessEventAt = 0;
+
+function pushStatusPatch(patch) {
+  if (!auth.currentUser || !db || !patch || typeof patch !== "object") return Promise.resolve();
+  return setDoc(doc(db, "status", auth.currentUser.uid), patch, { merge: true }).catch(() => {});
+}
+
+function getPersonalizationMeta() {
+  try {
+    return JSON.parse(localStorage.getItem(PERSONALIZATION_META_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function savePersonalizationMeta(meta) {
+  try {
+    localStorage.setItem(PERSONALIZATION_META_KEY, JSON.stringify(meta || {}));
+  } catch {}
+}
+
+function emitPersonalizationSync({ includeDp = false } = {}) {
+  if (!auth.currentUser || !db) return;
+  const meta = getPersonalizationMeta();
+  const patch = {
+    personalizationSync: {
+      darkMode: document.body.classList.contains("dark-mode"),
+      darkAt: Number(meta.darkAt || 0),
+      chatTitle: (localStorage.getItem(CHAT_TITLE_KEY) || "").trim(),
+      titleAt: Number(meta.titleAt || 0),
+      wallDim: localStorage.getItem(WALL_DIM_KEY) === "1",
+      dimAt: Number(meta.dimAt || 0),
+      clientId: MY_CLIENT_ID,
+      at: Date.now()
+    }
+  };
+  if (includeDp) {
+    patch.customDpSync = {
+      customDp: localStorage.getItem(CUSTOM_DP_KEY) || "",
+      dpAt: Number(meta.dpAt || 0),
+      clientId: MY_CLIENT_ID,
+      at: Date.now()
+    };
+  }
+  pushStatusPatch(patch);
+}
 
 function proceedToChatOrLogin() {
   if (auth.currentUser) {
@@ -107,6 +171,14 @@ function proceedToChatOrLogin() {
     notes.notesScreen.style.display = "none";
     notes.loginScreen.style.display = "flex";
   }
+}
+
+async function syncNotesToFirestore() {
+  if (!auth.currentUser || !db) return;
+  try {
+    const cipher = await encryptPayload(notes.getNotesSyncState());
+    await pushStatusPatch({ encryptedNotesSync: { cipher, clientId: MY_CLIENT_ID, at: Date.now() } });
+  } catch {}
 }
 
 const notes = createNotesManager({
@@ -123,6 +195,9 @@ const notes = createNotesManager({
       return;
     }
     proceedToChatOrLogin();
+  },
+  onNotesChanged: () => {
+    syncNotesToFirestore();
   }
 });
 
@@ -141,7 +216,29 @@ const chat = createChatManager({
   fsOps,
   notes,
   notifications,
-  onActivity: () => notes.resetAutoHideTimer(() => call.hasActiveCall())
+  onActivity: () => notes.resetAutoHideTimer(() => call.hasActiveCall()),
+  onDisappearChanged: pkt => {
+    pushStatusPatch({ disappearSync: { ...pkt, clientId: MY_CLIENT_ID } });
+  },
+  onStarredChanged: () => {
+    pushStatusPatch({ starredSync: { ...chat.getStarredSyncData(), clientId: MY_CLIENT_ID, at: Date.now() } });
+  },
+  onQuickReactsChanged: pkt => {
+    pushStatusPatch({ quickReactsSync: { ...pkt, clientId: MY_CLIENT_ID } });
+  },
+  onClosenessEvent: ev => {
+    if (!auth.currentUser || !ev) return;
+    pushStatusPatch({
+      closenessEvent: {
+        fxMode: ev.fxMode || "hug",
+        symbolicSceneId: ev.symbolicSceneId || "",
+        caption: ev.caption || "",
+        actorUid: auth.currentUser.uid,
+        clientId: MY_CLIENT_ID,
+        ts: Date.now()
+      }
+    });
+  }
 });
 
 function spawnFloatingHearts(emoji = "💖") {
@@ -229,6 +326,10 @@ function applyCombinedThemeTokens() {
   if (themeBtnEl) {
     themeBtnEl.innerText = isDark ? "☀️ Light Silk" : "🌙 Velvet Dark";
   }
+  document.querySelectorAll("#theme-tone-row [data-theme-tone]").forEach(btn => {
+    const wantsDark = btn.dataset.themeTone === "dark";
+    btn.classList.toggle("active", wantsDark === isDark);
+  });
 }
 
 function emitAtmosphereSync(extra = {}) {
@@ -301,6 +402,22 @@ function selectMoodByKey(key, { silent = false, emit = true } = {}) {
   }
 }
 
+async function syncVaultToFirestore() {
+  if (!auth.currentUser || !db) return;
+  try {
+    const cipher = await encryptPayload(vaultTogether.getVaultSyncData());
+    await pushStatusPatch({ vaultSync: { cipher, clientId: MY_CLIENT_ID, at: Date.now() } });
+  } catch {}
+}
+
+async function syncIntimateStateToFirestore(data) {
+  if (!auth.currentUser || !db || !data) return;
+  try {
+    const cipher = await encryptPayload(data);
+    await pushStatusPatch({ intimateLiveSync: { cipher, clientId: MY_CLIENT_ID, at: Date.now() } });
+  } catch {}
+}
+
 createCareManager({
   chat,
   getAuth: () => auth,
@@ -314,12 +431,23 @@ const games = createGamesManager({
     if (!user || !db) return;
     try {
       const cipher = await games.exportCustomDecksCipher();
-      await setDoc(
-        doc(db, "status", user.uid),
-        { customDeckSync: { cipher, by: user.uid, at: Date.now() } },
-        { merge: true }
-      );
+      await pushStatusPatch({ customDeckSync: { cipher, by: user.uid, at: Date.now() } });
     } catch {}
+  },
+  onIntimateStateChanged: data => {
+    syncIntimateStateToFirestore(data);
+  },
+  onWalletChanged: pkt => {
+    pushStatusPatch({ walletSync: { ...pkt, clientId: MY_CLIENT_ID, at: Date.now() } });
+  },
+  onCodewordsChanged: pkt => {
+    pushStatusPatch({ codewordsSync: { ...pkt, clientId: MY_CLIENT_ID } });
+  },
+  onArcadeScoresChanged: scores => {
+    pushStatusPatch({ arcadeScoresSync: { scores, clientId: MY_CLIENT_ID, at: Date.now() } });
+  },
+  onGamesProgressChanged: pkt => {
+    pushStatusPatch({ gamesProgressSync: { ...pkt, clientId: MY_CLIENT_ID } });
   }
 });
 chat.setGameRenderer(games.renderGameBubble);
@@ -333,7 +461,10 @@ const vaultTogether = createVaultAndTogetherManager({
   setDoc,
   notes,
   notifications,
-  spawnFloatingHearts
+  spawnFloatingHearts,
+  onVaultChanged: () => {
+    syncVaultToFirestore();
+  }
 });
 const featuresStudio = createFeaturesStudio({
   getAuth: () => auth,
@@ -342,15 +473,33 @@ const featuresStudio = createFeaturesStudio({
   chat,
   notes,
   notifications,
-  spawnFloatingHearts
+  spawnFloatingHearts,
+  onVaultChanged: () => {
+    syncVaultToFirestore();
+  },
+  onBackupRestored: async () => {
+    await syncVaultToFirestore();
+    pushStatusPatch({
+      walletSync: { ...games.getWalletSyncData(), clientId: MY_CLIENT_ID, at: Date.now() },
+      starredSync: { ...chat.getStarredSyncData(), clientId: MY_CLIENT_ID, at: Date.now() },
+      codewordsSync: { ...games.getCodewordsSyncData(), clientId: MY_CLIENT_ID },
+      quickReactsSync: { ...chat.getQuickReactsSyncData(), clientId: MY_CLIENT_ID }
+    });
+    try {
+      const cipher = await games.exportCustomDecksCipher();
+      await pushStatusPatch({ customDeckSync: { cipher, by: auth?.currentUser?.uid || "", at: Date.now() } });
+    } catch {}
+  }
+});
+
+setNightAmbienceListener(mode => {
+  pushStatusPatch({ ambienceSync: { mode, clientId: MY_CLIENT_ID, at: Date.now() } });
 });
 
 function openChatScreen() {
   notes.notesScreen.style.display = "none";
   notes.loginScreen.style.display = "none";
   notes.chatScreen.style.display = "flex";
-  const curtain = document.getElementById("panic-blur-curtain");
-  if (curtain) curtain.style.display = "none";
   window.AndroidCallBridge?.setSecureScreen?.(true);
   notifications.clearAlerts();
   chat.markMessagesAsRead();
@@ -365,8 +514,6 @@ function hideChatToNotes() {
   document.getElementById("more-dropdown").style.display = "none";
   document.getElementById("emoji-picker").style.display = "none";
   document.getElementById("reaction-popup").style.display = "none";
-  const curtain = document.getElementById("panic-blur-curtain");
-  if (curtain) curtain.style.display = "none";
   ["delete-msg-modal", "clear-confirm-modal", "push-debug-modal", "mood-modal", "gift-modal", "care-modal", "img-viewer-modal", "reaction-all-modal", "games-modal", "saza-bank-modal", "doodle-modal", "starred-modal", "privacy-settings-modal", "period-modal", "panic-pin-modal", "wallet-modal", "vault-modal", "together-modal", "touch-sync-modal", "vibe-lang-modal", "capsule-modal", "song-modal", "mystery-modal", "polaroid-modal", "gallery-modal", "edit-msg-modal"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
@@ -423,44 +570,33 @@ window.handleAndroidBack = function () {
   return false;
 };
 
-// Scattered multilingual romantic calligraphy wallpaper (3x12 non-overlapping lattice)
+// Rough WhatsApp-style scattered multilingual romantic calligraphy & abundant hug/kiss emojis
 function buildLoveBackground() {
   const bg = document.getElementById("love-background");
   if (!bg) return;
-  const cols = 3;
-  const rows = 12;
-  const emojis = [
-    ["❤️", 10, 91, 17, 12], ["💖", 18, 3, 15, -14], ["😘", 27, 92, 19, 10],
-    ["🥰", 36, 3, 16, -10], ["💕", 45, 91, 15, 16], ["🧸", 54, 3, 17, -12],
-    ["🌸", 63, 91, 16, 10], ["✨", 72, 3, 15, -14], ["🦋", 81, 91, 17, 8],
-    ["🌙", 89, 5, 17, -10], ["💍", 91, 89, 16, 14]
-  ];
+  const { phrases, emojis } = buildRoughWallpaperLayout();
   bg.innerHTML = "";
-  const colPositions = [4.5, 35.5, 66.5];
-  ROMANTIC_WALLPAPER_ITEMS.forEach((item, idx) => {
-    const row = Math.floor(idx / cols);
-    const col = idx % cols;
-    const rowJitter = (col === 1 ? 1.8 : -0.8);
-    const colJitter = (row % 2 === 0 ? 1.5 : -1.5);
-    const top = Math.min(91, Math.max(9.5, 10 + (row / rows) * 80 + rowJitter));
-    const left = Math.min(76, Math.max(3, colPositions[col] + colJitter));
-    const rot = ((idx % 5) - 2) * 4;
+
+  phrases.forEach(item => {
     const sp = document.createElement("span");
     sp.className = `bg-text ${item.size || "bg-med"}`;
     sp.innerText = item.text;
-    sp.style.top = top.toFixed(1) + "%";
-    sp.style.left = left.toFixed(1) + "%";
-    sp.style.transform = `rotate(${rot}deg)`;
+    sp.style.top = item.top + "%";
+    sp.style.left = item.left + "%";
+    sp.style.transform = `rotate(${item.rot}deg)`;
+    sp.style.setProperty("--bg-opacity-mult", String(item.opacityMult || 1));
     bg.appendChild(sp);
   });
-  emojis.forEach(([em, top, left, size, rot]) => {
+
+  emojis.forEach(item => {
     const sp = document.createElement("span");
     sp.className = "bg-emoji";
-    sp.innerText = em;
-    sp.style.top = top + "%";
-    sp.style.left = left + "%";
-    sp.style.fontSize = size + "px";
-    sp.style.transform = `rotate(${rot}deg)`;
+    sp.innerText = item.emoji;
+    sp.style.top = item.top + "%";
+    sp.style.left = item.left + "%";
+    sp.style.fontSize = item.size + "px";
+    sp.style.transform = `rotate(${item.rot}deg)`;
+    sp.style.setProperty("--bg-opacity-mult", String(item.opacityMult || 1));
     bg.appendChild(sp);
   });
 }
@@ -506,70 +642,82 @@ if (backToNotesFromLogin) {
   backToNotesFromLogin.addEventListener("click", hideChatToNotes);
 }
 
-// Header, Thumb Dock, Dropdowns & Auto-Hide Privacy Setting
+// Header Vault Hub, Composer Quick Bar, Dropdowns & Auto-Hide Privacy Setting
 const callDropdown = document.getElementById("call-dropdown");
 const moreDropdown = document.getElementById("more-dropdown");
 const emojiPicker = document.getElementById("emoji-picker");
 const reactionPopup = document.getElementById("reaction-popup");
-const dockButtons = [...document.querySelectorAll("#thumb-nav-dock .dock-nav-btn[data-dock-tab]")];
 
-function setActiveDockTab(tab = "chat") {
-  dockButtons.forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.dockTab === tab);
-  });
-}
-
-document.getElementById("dock-chat-btn")?.addEventListener("click", () => {
-  setActiveDockTab("chat");
+document.getElementById("hub-choc-btn")?.addEventListener("click", e => {
+  e.stopPropagation();
   moreDropdown.style.display = "none";
   callDropdown.style.display = "none";
-  const qc = document.getElementById("quick-chocolate-bar");
-  if (qc) qc.style.display = "none";
-  document.getElementById("codeword-card-btn")?.classList.remove("active");
+  chat.openQuickChocolateBar();
 });
-document.getElementById("dock-choc-btn")?.addEventListener("click", e => {
+document.getElementById("care-studio-btn")?.addEventListener("click", () => {
+  moreDropdown.style.display = "none";
+});
+document.getElementById("games-btn")?.addEventListener("click", () => {
+  moreDropdown.style.display = "none";
+});
+document.getElementById("composer-choc-btn")?.addEventListener("click", e => {
   e.stopPropagation();
   moreDropdown.style.display = "none";
   callDropdown.style.display = "none";
   const qc = document.getElementById("quick-chocolate-bar");
   const isClosed = !qc || qc.style.display === "none" || !qc.style.display;
-  document.getElementById("codeword-card-btn")?.click();
-  setActiveDockTab(isClosed ? "choc" : "chat");
+  if (isClosed) chat.openQuickChocolateBar();
+  else {
+    qc.style.display = "none";
+    document.getElementById("codeword-card-btn")?.classList.remove("active");
+  }
 });
-document.getElementById("care-studio-btn")?.addEventListener("click", () => setActiveDockTab("care"));
-document.getElementById("games-btn")?.addEventListener("click", () => setActiveDockTab("games"));
-document.getElementById("close-choc-bar-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
-document.getElementById("close-care-modal-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
-document.getElementById("close-games-btn")?.addEventListener("click", () => setActiveDockTab("chat"));
+document.getElementById("composer-quick-replies-btn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  moreDropdown.style.display = "none";
+  callDropdown.style.display = "none";
+  document.getElementById("quick-replies-btn")?.click();
+});
 
 document.getElementById("call-menu-btn").addEventListener("click", e => {
   e.stopPropagation();
   moreDropdown.style.display = "none";
   callDropdown.style.display = callDropdown.style.display === "flex" ? "none" : "flex";
 });
-document.getElementById("more-menu-btn").addEventListener("click", e => {
+document.getElementById("more-menu-btn")?.addEventListener("click", e => {
   e.stopPropagation();
   callDropdown.style.display = "none";
   const nextOpen = moreDropdown.style.display !== "flex";
   moreDropdown.style.display = nextOpen ? "flex" : "none";
-  setActiveDockTab(nextOpen ? "hub" : "chat");
 });
 document.addEventListener("click", () => {
   callDropdown.style.display = "none";
-  if (moreDropdown.style.display === "flex") {
-    moreDropdown.style.display = "none";
-    setActiveDockTab("chat");
-  }
+  moreDropdown.style.display = "none";
   emojiPicker.style.display = "none";
   if (Date.now() - chat.getPopupOpenedAt() > 450) reactionPopup.style.display = "none";
   notes.resetAutoHideTimer(() => call.hasActiveCall());
 });
 
+function setThemeDarkMode(isDark, { emit = true } = {}) {
+  document.body.classList.toggle("dark-mode", Boolean(isDark));
+  try { localStorage.setItem(THEME_KEY, isDark ? "1" : "0"); } catch {}
+  savePersonalizationMeta({ ...getPersonalizationMeta(), darkAt: Date.now() });
+  applyCombinedThemeTokens();
+  if (emit) emitPersonalizationSync();
+}
 if (localStorage.getItem(THEME_KEY) !== "0") document.body.classList.add("dark-mode");
 document.getElementById("theme-btn").addEventListener("click", () => {
-  document.body.classList.toggle("dark-mode");
-  localStorage.setItem(THEME_KEY, document.body.classList.contains("dark-mode") ? "1" : "0");
-  applyCombinedThemeTokens();
+  setThemeDarkMode(!document.body.classList.contains("dark-mode"));
+});
+document.querySelectorAll("#theme-tone-row [data-theme-tone]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const isDark = btn.dataset.themeTone === "dark";
+    setThemeDarkMode(isDark);
+    playMoodSound(myMoodKey || "romantic");
+    if (isMoodLiveSyncEnabled()) {
+      updateMoodSyncLabel(`Live synced: ${isDark ? "Dark" : "Light"} (${activeLuxuryTheme})`);
+    }
+  });
 });
 document.getElementById("hide-btn").addEventListener("click", hideChatToNotes);
 
@@ -647,7 +795,7 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
 function applyCustomAppearance() {
   const customTitle = (localStorage.getItem(CHAT_TITLE_KEY) || "").trim();
   const titleEl = document.getElementById("chat-header-title");
-  if (titleEl && customTitle) titleEl.innerText = customTitle;
+  if (titleEl) titleEl.innerText = customTitle || "Janan & Mino";
 
   const customDp = localStorage.getItem(CUSTOM_DP_KEY);
   if (customDp) {
@@ -884,23 +1032,10 @@ document.getElementById("panic-pin-cancel-btn")?.addEventListener("click", () =>
   document.getElementById("panic-pin-modal").style.display = "none";
 });
 
-// Panic Shield Curtain, Double-Tap Header & Escape Key Instant Escape
-const panicCurtain = document.getElementById("panic-blur-curtain");
-document.getElementById("panic-resume-btn")?.addEventListener("click", () => {
-  if (panicCurtain) panicCurtain.style.display = "none";
-});
-document.getElementById("panic-escape-btn")?.addEventListener("click", () => {
-  if (panicCurtain) panicCurtain.style.display = "none";
-  hideChatToNotes();
-});
+// Direct Escape to English Notes on Tab/Window Blur, Double-Tap Header & Escape Key
 window.addEventListener("blur", () => {
   if (notes.isChatVisible() && notes.isPanicBlurEnabled() && !call.hasActiveCall() && !notes.getIsPickingMedia()) {
-    if (panicCurtain) panicCurtain.style.display = "flex";
-  }
-});
-window.addEventListener("focus", () => {
-  if (panicCurtain && document.visibilityState === "visible") {
-    panicCurtain.style.display = "none";
+    hideChatToNotes();
   }
 });
 document.getElementById("normal-hdr-left")?.addEventListener("dblclick", e => {
@@ -938,7 +1073,9 @@ document.getElementById("close-privacy-btn")?.addEventListener("click", () => {
 document.getElementById("wall-bright-btn")?.addEventListener("click", () => {
   const next = localStorage.getItem(WALL_DIM_KEY) === "1" ? "0" : "1";
   try { localStorage.setItem(WALL_DIM_KEY, next); } catch {}
+  savePersonalizationMeta({ ...getPersonalizationMeta(), dimAt: Date.now() });
   applyCustomAppearance();
+  emitPersonalizationSync();
 });
 document.getElementById("custom-dp-btn")?.addEventListener("click", () => {
   notes.setPickingMedia(true);
@@ -951,6 +1088,7 @@ document.getElementById("custom-dp-input")?.addEventListener("change", e => {
   if (!file) return;
   const img = new Image();
   const url = URL.createObjectURL(file);
+  img.onerror = () => URL.revokeObjectURL(url);
   img.onload = () => {
     const c = document.createElement("canvas");
     c.width = 240;
@@ -960,12 +1098,15 @@ document.getElementById("custom-dp-input")?.addEventListener("change", e => {
     const sy = (img.height - minSide) / 2;
     c.getContext("2d").drawImage(img, sx, sy, minSide, minSide, 0, 0, 240, 240);
     try { localStorage.setItem(CUSTOM_DP_KEY, c.toDataURL("image/jpeg", 0.8)); } catch {}
+    savePersonalizationMeta({ ...getPersonalizationMeta(), dpAt: Date.now() });
     URL.revokeObjectURL(url);
     applyCustomAppearance();
+    emitPersonalizationSync({ includeDp: true });
   };
   img.src = url;
 });
 document.getElementById("save-privacy-btn")?.addEventListener("click", () => {
+  const prevTitle = (localStorage.getItem(CHAT_TITLE_KEY) || "Janan & Mino").trim();
   const titleVal = document.getElementById("custom-name-input").value.trim() || "Janan & Mino";
   const secretVal = document.getElementById("custom-secret-input").value.trim();
   const decoyVal = document.getElementById("custom-decoy-input").value.trim();
@@ -975,6 +1116,9 @@ document.getElementById("save-privacy-btn")?.addEventListener("click", () => {
   const shakeVal = document.getElementById("shake-hide-toggle").checked;
   const pinVal = document.getElementById("panic-pin-input")?.value.trim() || "";
   try { localStorage.setItem(CHAT_TITLE_KEY, titleVal); } catch {}
+  if (titleVal !== prevTitle) {
+    savePersonalizationMeta({ ...getPersonalizationMeta(), titleAt: Date.now() });
+  }
   if (secretVal) notes.setSecretCode(secretVal);
   notes.setDecoyCode(decoyVal);
   notes.setDisguiseSkin(skinVal);
@@ -983,6 +1127,7 @@ document.getElementById("save-privacy-btn")?.addEventListener("click", () => {
   notes.setShakeHideEnabled(shakeVal);
   notes.setPanicPin(pinVal);
   applyCustomAppearance();
+  emitPersonalizationSync();
   privacyModal.style.display = "none";
 });
 
@@ -1165,9 +1310,117 @@ if (app) {
         }
       }, 25000);
 
+      async function applySharedSyncFields(data, wasFirstLoad = false) {
+        if (!data || typeof data !== "object") return;
+
+        if (shouldApplySyncPacket(data.vaultSync, MY_CLIENT_ID, lastVaultSyncAt)) {
+          lastVaultSyncAt = Number(data.vaultSync.at);
+          try {
+            const dec = data.vaultSync.cipher ? await decryptPayload(data.vaultSync.cipher) : data.vaultSync;
+            vaultTogether.applyRemoteVaultSync(dec);
+          } catch {}
+        }
+
+        if (shouldApplySyncPacket(data.walletSync, MY_CLIENT_ID, lastWalletSyncAt)) {
+          lastWalletSyncAt = Number(data.walletSync.at);
+          games.applyRemoteWalletSync?.(data.walletSync);
+        }
+
+        if (shouldApplySyncPacket(data.starredSync, MY_CLIENT_ID, lastStarredSyncAt)) {
+          lastStarredSyncAt = Number(data.starredSync.at);
+          chat.applyRemoteStarredSync?.(data.starredSync);
+        }
+
+        if (shouldApplySyncPacket(data.codewordsSync, MY_CLIENT_ID, lastCodewordsSyncAt)) {
+          lastCodewordsSyncAt = Number(data.codewordsSync.at);
+          games.applyRemoteCodewordsSync?.(data.codewordsSync);
+        }
+
+        if (shouldApplySyncPacket(data.quickReactsSync, MY_CLIENT_ID, lastQuickReactsSyncAt)) {
+          lastQuickReactsSyncAt = Number(data.quickReactsSync.at);
+          chat.applyRemoteQuickReactsSync?.(data.quickReactsSync);
+        }
+
+        if (shouldApplySyncPacket(data.disappearSync, MY_CLIENT_ID, lastDisappearSyncAt)) {
+          lastDisappearSyncAt = Number(data.disappearSync.at);
+          chat.applyRemoteDisappearSync?.(data.disappearSync);
+        }
+
+        if (shouldApplySyncPacket(data.arcadeScoresSync, MY_CLIENT_ID, lastArcadeSyncAt)) {
+          lastArcadeSyncAt = Number(data.arcadeScoresSync.at);
+          games.applyRemoteArcadeScoresSync?.(data.arcadeScoresSync.scores || data.arcadeScoresSync);
+        }
+
+        if (shouldApplySyncPacket(data.gamesProgressSync, MY_CLIENT_ID, lastGamesProgressSyncAt)) {
+          lastGamesProgressSyncAt = Number(data.gamesProgressSync.at);
+          games.applyRemoteGamesProgressSync?.(data.gamesProgressSync);
+        }
+
+        if (shouldApplySyncPacket(data.intimateLiveSync, MY_CLIENT_ID, lastIntimateSyncAt)) {
+          lastIntimateSyncAt = Number(data.intimateLiveSync.at);
+          try {
+            const dec = data.intimateLiveSync.cipher ? await decryptPayload(data.intimateLiveSync.cipher) : data.intimateLiveSync;
+            games.applyRemoteIntimateLiveSync?.(dec);
+          } catch {}
+        }
+
+        if (shouldApplySyncPacket(data.personalizationSync, MY_CLIENT_ID, lastPersonalizationSyncAt)) {
+          const p = data.personalizationSync;
+          lastPersonalizationSyncAt = Number(p.at);
+          const localMeta = getPersonalizationMeta();
+          let updatedMeta = { ...localMeta };
+          let appearanceChanged = false;
+          let themeChanged = false;
+
+          if (typeof p.darkMode === "boolean" && Number(p.darkAt || 0) > Number(localMeta.darkAt || 0)) {
+            document.body.classList.toggle("dark-mode", p.darkMode);
+            try { localStorage.setItem(THEME_KEY, p.darkMode ? "1" : "0"); } catch {}
+            updatedMeta.darkAt = Number(p.darkAt);
+            themeChanged = true;
+          }
+          if (typeof p.chatTitle === "string" && p.chatTitle.trim() && Number(p.titleAt || 0) > Number(localMeta.titleAt || 0)) {
+            try { localStorage.setItem(CHAT_TITLE_KEY, p.chatTitle.trim()); } catch {}
+            updatedMeta.titleAt = Number(p.titleAt);
+            appearanceChanged = true;
+          }
+          if (typeof p.wallDim === "boolean" && Number(p.dimAt || 0) > Number(localMeta.dimAt || 0)) {
+            try { localStorage.setItem(WALL_DIM_KEY, p.wallDim ? "1" : "0"); } catch {}
+            updatedMeta.dimAt = Number(p.dimAt);
+            appearanceChanged = true;
+          }
+          if (typeof p.customDp === "string" && p.customDp && Number(p.dpAt || 0) > Number(localMeta.dpAt || 0)) {
+            try { localStorage.setItem(CUSTOM_DP_KEY, p.customDp); } catch {}
+            updatedMeta.dpAt = Number(p.dpAt);
+            appearanceChanged = true;
+          }
+          savePersonalizationMeta(updatedMeta);
+          if (themeChanged) applyCombinedThemeTokens();
+          if (appearanceChanged) applyCustomAppearance();
+        }
+
+        if (shouldApplySyncPacket(data.customDpSync, MY_CLIENT_ID, Number(getPersonalizationMeta().dpAt || 0))) {
+          const dpPacket = data.customDpSync;
+          const localMeta = getPersonalizationMeta();
+          if (typeof dpPacket.customDp === "string" && dpPacket.customDp && Number(dpPacket.dpAt || 0) > Number(localMeta.dpAt || 0)) {
+            try { localStorage.setItem(CUSTOM_DP_KEY, dpPacket.customDp); } catch {}
+            savePersonalizationMeta({ ...localMeta, dpAt: Number(dpPacket.dpAt) });
+            applyCustomAppearance();
+          }
+        }
+
+        if (shouldApplySyncPacket(data.ambienceSync, MY_CLIENT_ID, lastAmbienceSyncAt)) {
+          const amb = data.ambienceSync;
+          lastAmbienceSyncAt = Number(amb.at);
+          if (!wasFirstLoad && notes.isChatVisible() && Date.now() - Number(amb.at) < 300000) {
+            startNightAmbience(amb.mode || "off", { emit: false });
+          }
+        }
+      }
+
       if (unsubStatus) unsubStatus();
       isFirstStatusLoad = true;
-      unsubStatus = onSnapshot(collection(db, "status"), async snap => {
+      statusSnapshotQueue = Promise.resolve();
+      const processStatusSnapshot = async (snap, wasFirstLoad) => {
         let latestPin = null;
         for (const d of snap.docs) {
           const data = d.data();
@@ -1179,12 +1432,26 @@ if (app) {
             ...(data.gameSync ? [data.gameSync] : [])
           ];
           if (gameSyncArr.length) {
-            chat.applyRemoteGameSyncs(gameSyncArr, d.id, isFirstStatusLoad || d.id === user.uid);
+            chat.applyRemoteGameSyncs(gameSyncArr, d.id, wasFirstLoad || d.id === user.uid);
           }
           if (data.customDeckSync) {
             games.applyRemoteCustomDecks?.(data.customDeckSync);
           }
-          if (d.id === user.uid) continue;
+
+          await applySharedSyncFields(data, wasFirstLoad);
+
+          if (d.id === user.uid) {
+            if (shouldApplySyncPacket(data.encryptedNotesSync, MY_CLIENT_ID, lastNotesSyncAt)) {
+              lastNotesSyncAt = Number(data.encryptedNotesSync.at);
+              try {
+                const decNotes = data.encryptedNotesSync.cipher
+                  ? await decryptPayload(data.encryptedNotesSync.cipher)
+                  : data.encryptedNotesSync;
+                notes.applyRemoteNotesSync(decNotes);
+              } catch {}
+            }
+            continue;
+          }
 
           if (data.fcmToken || data.webPushSub) {
             notifications.setPartnerTargets({
@@ -1205,13 +1472,13 @@ if (app) {
           if (data.clearedAtMs && data.clearedAtMs > lastClearSeen) {
             lastClearSeen = data.clearedAtMs;
             try { localStorage.setItem(CLEAR_SEEN_KEY, String(lastClearSeen)); } catch {}
-            if (!isFirstStatusLoad) chat.clearFromRemote();
+            if (!wasFirstLoad) chat.clearFromRemote();
           }
 
           if (data.lovePulseAt && data.lovePulseAt > lastPulseSeen) {
             lastPulseSeen = data.lovePulseAt;
             try { localStorage.setItem(PULSE_SEEN_KEY, String(lastPulseSeen)); } catch {}
-            if (!isFirstStatusLoad) {
+            if (!wasFirstLoad) {
               if (notes.isChatVisible() && document.visibilityState === "visible") {
                 spawnFloatingHearts("💖");
                 playClosenessAnimation("heartbeat");
@@ -1222,10 +1489,23 @@ if (app) {
             }
           }
 
+          if (data.closenessEvent && data.closenessEvent.ts > lastClosenessEventAt) {
+            lastClosenessEventAt = Number(data.closenessEvent.ts);
+            if (!wasFirstLoad && data.closenessEvent.clientId !== MY_CLIENT_ID && Date.now() - lastClosenessEventAt < 25000) {
+              if (notes.isChatVisible() && document.visibilityState === "visible") {
+                playClosenessAnimation(
+                  data.closenessEvent.fxMode || "hug",
+                  data.closenessEvent.caption || "",
+                  { symbolicSceneId: data.closenessEvent.symbolicSceneId || "" }
+                );
+              }
+            }
+          }
+
           if (data.togetherPulseAt && data.togetherPulseAt > lastTogetherPulseSeen) {
             lastTogetherPulseSeen = data.togetherPulseAt;
             try { localStorage.setItem(TOGETHER_PULSE_SEEN_KEY, String(lastTogetherPulseSeen)); } catch {}
-            if (!isFirstStatusLoad) {
+            if (!wasFirstLoad) {
               if (notes.isChatVisible() && document.visibilityState === "visible") {
                 vaultTogether.handleRemoteTogetherPulse();
               } else {
@@ -1241,10 +1521,10 @@ if (app) {
             featuresStudio.handleRemoteTouchPoint(data.touchPoint);
           }
           if (data.secretVibe) {
-            featuresStudio.handleRemoteSecretVibe(data.secretVibe, isFirstStatusLoad);
+            featuresStudio.handleRemoteSecretVibe(data.secretVibe, wasFirstLoad);
           }
           if (data.chocolateLiveSync) {
-            chat.applyRemoteChocolateSync(data.chocolateLiveSync, d.id, isFirstStatusLoad);
+            chat.applyRemoteChocolateSync(data.chocolateLiveSync, d.id, wasFirstLoad);
           }
 
           if (data.atmosphereSync && isMoodLiveSyncEnabled()) {
@@ -1262,7 +1542,7 @@ if (app) {
               }
               if (changed) {
                 updateMoodSyncLabel(`Partner live sync: ${atmoPacket.moodText || atmoPacket.moodKey || atmoPacket.luxuryTheme}`);
-                if (!isFirstStatusLoad && notes.isChatVisible() && document.visibilityState === "visible") {
+                if (!wasFirstLoad && notes.isChatVisible() && document.visibilityState === "visible") {
                   playMoodSound(atmoPacket.moodKey || myMoodKey || "romantic");
                 }
               }
@@ -1274,7 +1554,7 @@ if (app) {
             ...(data.reactionSync ? [data.reactionSync] : [])
           ];
           if (syncArr.length) {
-            chat.applyRemoteReactionSyncs(syncArr, d.id, isFirstStatusLoad);
+            chat.applyRemoteReactionSyncs(syncArr, d.id, wasFirstLoad);
           }
 
           const isReallyOnline = Boolean(data.online) && (!data.lastActiveAt || Date.now() - data.lastActiveAt < 75000);
@@ -1309,7 +1589,13 @@ if (app) {
           await call.handleSignalingData(data, signalState);
         }
         chat.setPinnedBarState(latestPin);
+      };
+      unsubStatus = onSnapshot(collection(db, "status"), snap => {
+        const wasFirstLoad = isFirstStatusLoad;
         isFirstStatusLoad = false;
+        statusSnapshotQueue = statusSnapshotQueue
+          .then(() => processStatusSnapshot(snap, wasFirstLoad))
+          .catch(() => {});
       });
       chat.startMessagesListener();
     } else {

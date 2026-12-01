@@ -1,5 +1,5 @@
 import { escapeHtml } from "./crypto.js";
-import { DISGUISE_SKINS, recordIntruderAttempt } from "../shared/featuresLogic.js";
+import { DISGUISE_SKINS, recordIntruderAttempt, mergeSyncedCollection } from "../shared/featuresLogic.js";
 
 const DEFAULT_SECRET_CODE = "Janan";
 const SECRET_CODE_KEY = "sc_secret_code_v1";
@@ -11,9 +11,11 @@ const PANIC_PIN_KEY = "sc_panic_pin_v1";
 const DISGUISE_SKIN_KEY = "sc_disguise_skin_v1";
 const INTRUDER_LOG_KEY = "sc_intruder_log_v1";
 const NOTES_KEY = "sc_offline_phone_notes_v1";
+const NOTES_TOMBSTONES_KEY = "sc_offline_notes_tomb_v1";
+const NOTES_META_KEY = "sc_offline_notes_meta_v1";
 const AUTO_HIDE_KEY = "sc_auto_hide_min_v1";
 
-export function createNotesManager({ onUnlock }) {
+export function createNotesManager({ onUnlock, onNotesChanged } = {}) {
   const notesScreen = document.getElementById("notes-screen");
   const loginScreen = document.getElementById("login-screen");
   const chatScreen = document.getElementById("chat-screen");
@@ -32,24 +34,26 @@ export function createNotesManager({ onUnlock }) {
   let dateTapTimer = null;
   let lastShakeAt = 0;
 
-  currentDateEl.innerText = new Date().toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric"
-  });
+  if (currentDateEl) {
+    currentDateEl.innerText = new Date().toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric"
+    });
 
-  currentDateEl.addEventListener("click", () => {
-    dateTapCount++;
-    clearTimeout(dateTapTimer);
-    if (dateTapCount >= 3) {
-      dateTapCount = 0;
-      onUnlock();
-      return;
-    }
-    dateTapTimer = setTimeout(() => {
-      dateTapCount = 0;
-    }, 900);
-  });
+    currentDateEl.addEventListener("click", () => {
+      dateTapCount++;
+      clearTimeout(dateTapTimer);
+      if (dateTapCount >= 3) {
+        dateTapCount = 0;
+        onUnlock?.();
+        return;
+      }
+      dateTapTimer = setTimeout(() => {
+        dateTapCount = 0;
+      }, 900);
+    });
+  }
 
   function getDisguiseSkin() {
     try {
@@ -69,11 +73,14 @@ export function createNotesManager({ onUnlock }) {
     if (noteContentEl) noteContentEl.placeholder = skin.placeholder;
   }
 
-  function setDisguiseSkin(skinKey) {
+  function setDisguiseSkin(skinKey, opts = {}) {
     try {
       localStorage.setItem(DISGUISE_SKIN_KEY, skinKey || "notepad");
+      const meta = getNotesMeta();
+      saveNotesMeta({ ...meta, skinUpdatedAt: Date.now() });
     } catch {}
     applyDisguiseSkin(skinKey);
+    if (opts?.emit !== false) onNotesChanged?.();
   }
   applyDisguiseSkin();
 
@@ -208,11 +215,11 @@ export function createNotesManager({ onUnlock }) {
   }
 
   function isChatVisible() {
-    return chatScreen.style.display === "flex";
+    return chatScreen?.style.display === "flex";
   }
 
   function isNotesVisible() {
-    return notesScreen.style.display !== "none";
+    return notesScreen ? notesScreen.style.display !== "none" : false;
   }
 
   function getAutoHideMinutes() {
@@ -251,6 +258,34 @@ export function createNotesManager({ onUnlock }) {
     return isPickingMedia;
   }
 
+  function getNotesTombstones() {
+    try {
+      return JSON.parse(localStorage.getItem(NOTES_TOMBSTONES_KEY) || "{}");
+    } catch {
+      return {};
+    }
+  }
+
+  function saveNotesTombstones(map) {
+    try {
+      localStorage.setItem(NOTES_TOMBSTONES_KEY, JSON.stringify(map || {}));
+    } catch {}
+  }
+
+  function getNotesMeta() {
+    try {
+      return JSON.parse(localStorage.getItem(NOTES_META_KEY) || "{}");
+    } catch {
+      return {};
+    }
+  }
+
+  function saveNotesMeta(meta) {
+    try {
+      localStorage.setItem(NOTES_META_KEY, JSON.stringify(meta || {}));
+    } catch {}
+  }
+
   function getPhoneNotes() {
     try {
       return JSON.parse(localStorage.getItem(NOTES_KEY) || "[]");
@@ -266,6 +301,7 @@ export function createNotesManager({ onUnlock }) {
   }
 
   function renderPhoneNotes() {
+    if (!savedNotesWrap) return;
     const notes = getPhoneNotes();
     savedNotesWrap.innerHTML = "";
     if (!notes.length) return;
@@ -300,6 +336,9 @@ export function createNotesManager({ onUnlock }) {
       delBtn.innerText = "✕";
       delBtn.onclick = e => {
         e.stopPropagation();
+        const tomb = getNotesTombstones();
+        tomb[n.id] = Date.now();
+        saveNotesTombstones(tomb);
         savePhoneNotes(getPhoneNotes().filter(x => x.id !== n.id));
         if (editingNoteId === n.id) {
           editingNoteId = null;
@@ -307,6 +346,7 @@ export function createNotesManager({ onUnlock }) {
           noteContentEl.value = "";
         }
         renderPhoneNotes();
+        onNotesChanged?.();
       };
 
       card.appendChild(info);
@@ -317,14 +357,14 @@ export function createNotesManager({ onUnlock }) {
 
   renderPhoneNotes();
 
-  document.getElementById("new-note-btn").addEventListener("click", () => {
+  document.getElementById("new-note-btn")?.addEventListener("click", () => {
     editingNoteId = null;
-    noteTitleEl.value = "";
-    noteContentEl.value = "";
-    noteStatusEl.innerText = "";
+    if (noteTitleEl) noteTitleEl.value = "";
+    if (noteContentEl) noteContentEl.value = "";
+    if (noteStatusEl) noteStatusEl.innerText = "";
   });
 
-  document.getElementById("save-note-btn").addEventListener("click", () => {
+  document.getElementById("save-note-btn")?.addEventListener("click", () => {
     const t = noteTitleEl.value.trim();
     const b = noteContentEl.value.trim();
     const secret = getSecretCode();
@@ -358,22 +398,67 @@ export function createNotesManager({ onUnlock }) {
       hour: "2-digit",
       minute: "2-digit"
     });
+    const nowMs = Date.now();
     if (editingNoteId) {
       const idx = notes.findIndex(x => x.id === editingNoteId);
-      if (idx >= 0) notes[idx] = { ...notes[idx], title: t || b.slice(0, 26), body: b, date: dateStr };
+      if (idx >= 0) notes[idx] = { ...notes[idx], title: t || b.slice(0, 26), body: b, date: dateStr, updatedAt: nowMs };
     } else {
-      notes.unshift({ id: Date.now().toString(), title: t || b.slice(0, 26), body: b, date: dateStr });
+      notes.unshift({ id: String(nowMs), title: t || b.slice(0, 26), body: b, date: dateStr, at: nowMs, updatedAt: nowMs });
     }
     savePhoneNotes(notes);
     editingNoteId = null;
     noteTitleEl.value = "";
     noteContentEl.value = "";
     renderPhoneNotes();
+    onNotesChanged?.();
     noteStatusEl.innerText = "Note Saved Successfully!";
     setTimeout(() => {
       noteStatusEl.innerText = "";
     }, 2000);
   });
+
+  function getNotesSyncState() {
+    const meta = getNotesMeta();
+    return {
+      notes: getPhoneNotes().slice(0, 60),
+      tombstones: getNotesTombstones(),
+      skin: getDisguiseSkin(),
+      skinUpdatedAt: Number(meta.skinUpdatedAt || 0)
+    };
+  }
+
+  function applyRemoteNotesSync(state) {
+    if (!state || typeof state !== "object") return;
+    const localNotes = getPhoneNotes().map(n => ({
+      ...n,
+      at: Number(n.at || n.updatedAt || Number(n.id) || 1),
+      updatedAt: Number(n.updatedAt || n.at || Number(n.id) || 1)
+    }));
+    const remoteNotes = (Array.isArray(state.notes) ? state.notes : []).map(n => ({
+      ...n,
+      at: Number(n.at || n.updatedAt || Number(n.id) || 1),
+      updatedAt: Number(n.updatedAt || n.at || Number(n.id) || 1)
+    }));
+    const merged = mergeSyncedCollection(
+      localNotes,
+      remoteNotes,
+      getNotesTombstones(),
+      state.tombstones || {},
+      60
+    );
+    savePhoneNotes(merged.items);
+    saveNotesTombstones(merged.tombstones);
+
+    const localMeta = getNotesMeta();
+    if (state.skin && Number(state.skinUpdatedAt || 0) > Number(localMeta.skinUpdatedAt || 0)) {
+      try {
+        localStorage.setItem(DISGUISE_SKIN_KEY, state.skin);
+        saveNotesMeta({ ...localMeta, skinUpdatedAt: Number(state.skinUpdatedAt) });
+      } catch {}
+      applyDisguiseSkin(state.skin);
+    }
+    renderPhoneNotes();
+  }
 
   return {
     notesScreen,
@@ -403,6 +488,8 @@ export function createNotesManager({ onUnlock }) {
     setPanicPin,
     getIntruderLog,
     logIntruderAttempt,
-    clearIntruderLog
+    clearIntruderLog,
+    getNotesSyncState,
+    applyRemoteNotesSync
   };
 }

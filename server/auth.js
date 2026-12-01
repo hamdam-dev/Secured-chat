@@ -13,8 +13,8 @@ function decodeJwtPart(part) {
   return JSON.parse(base64UrlToBuffer(part).toString("utf8"));
 }
 
-async function getFirebasePublicCerts() {
-  if (cachedCerts && Date.now() < certsExpiresAt) {
+async function getFirebasePublicCerts(forceRefresh = false) {
+  if (!forceRefresh && cachedCerts && Date.now() < certsExpiresAt) {
     return cachedCerts;
   }
   const res = await fetch(CERTS_URL);
@@ -29,9 +29,47 @@ async function getFirebasePublicCerts() {
   return cachedCerts;
 }
 
+export function resolveAllowedOrigin(origin, host = "", allowedOriginsEnv = "") {
+  if (!origin || typeof origin !== "string") return "";
+  let parsed;
+  try {
+    parsed = new URL(origin.trim());
+  } catch {
+    return "";
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== "http:" && proto !== "https:" && proto !== "capacitor:") {
+    return "";
+  }
+  const normalizedOrigin = parsed.origin;
+  const hostClean = String(host || "").trim().toLowerCase();
+  if (hostClean && (proto === "http:" || proto === "https:") && parsed.host.toLowerCase() === hostClean) {
+    return normalizedOrigin;
+  }
+  if (normalizedOrigin === "https://localhost" || normalizedOrigin === "capacitor://localhost") {
+    return normalizedOrigin;
+  }
+  const extra = String(allowedOriginsEnv || "")
+    .split(",")
+    .map(s => s.trim())
+    .filter(Boolean);
+  for (const allowed of extra) {
+    try {
+      if (new URL(allowed).origin === normalizedOrigin) {
+        return normalizedOrigin;
+      }
+    } catch {}
+  }
+  return "";
+}
+
 export async function verifyFirebaseIdToken(token, expectedProjectId) {
   if (!token || typeof token !== "string") {
     throw new Error("Missing auth token");
+  }
+  const cleanProjectId = typeof expectedProjectId === "string" ? expectedProjectId.trim() : "";
+  if (!cleanProjectId) {
+    throw new Error("Server auth misconfigured");
   }
   const parts = token.split(".");
   if (parts.length !== 3) {
@@ -42,12 +80,16 @@ export async function verifyFirebaseIdToken(token, expectedProjectId) {
   const header = decodeJwtPart(headerB64);
   const payload = decodeJwtPart(payloadB64);
 
-  if (header.alg !== "RS256" || !header.kid) {
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid.trim()) {
     throw new Error("Unsupported JWT header");
   }
 
-  const certs = await getFirebasePublicCerts();
-  const certPem = certs[header.kid];
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
   if (!certPem) {
     throw new Error("Unknown key ID");
   }
@@ -61,15 +103,13 @@ export async function verifyFirebaseIdToken(token, expectedProjectId) {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (expectedProjectId) {
-    if (payload.aud !== expectedProjectId) {
-      throw new Error("Token audience mismatch");
-    }
-    if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) {
-      throw new Error("Token issuer mismatch");
-    }
+  if (payload.aud !== cleanProjectId) {
+    throw new Error("Token audience mismatch");
   }
-  if (!payload.sub || typeof payload.sub !== "string") {
+  if (payload.iss !== `https://securetoken.google.com/${cleanProjectId}`) {
+    throw new Error("Token issuer mismatch");
+  }
+  if (!payload.sub || typeof payload.sub !== "string" || !payload.sub.trim()) {
     throw new Error("Missing subject claim");
   }
   if (typeof payload.exp !== "number" || payload.exp <= nowSec) {

@@ -51,13 +51,18 @@ import {
   removeCustomItemFromPool
 } from "../shared/intimateLogic.js";
 import { resolveTwoPlayerTurn } from "../shared/gameLogic.js";
+import { mergeSyncedCollection, mergeKeyedNumericCounters, resolveSyncedTimerLeft } from "../shared/featuresLogic.js";
 
 const INTIMATE_CUSTOM_KEY = "sc_intimate_custom_v1";
 const UNIVERSAL_CUSTOM_KEY = "sc_custom_games_v2";
 const LOVE_WALLET_KEY = "sc_love_wallet_v1";
+const LOVE_WALLET_TOMBSTONES_KEY = "sc_love_wallet_tomb_v1";
 const KISS_COUNTER_KEY = "sc_intimate_kisses_v1";
+const KISS_COUNTER_META_KEY = "sc_intimate_kisses_at_v1";
 const INTIMATE_PROGRESS_KEY = "sc_intimate_progress_v1";
+const INTIMATE_PROGRESS_AT_KEY = "sc_intimate_progress_at_v1";
 const CUSTOM_CODEWORDS_KEY = "sc_codewords_v1";
+const CODEWORDS_META_KEY = "sc_codewords_at_v1";
 
 function readJson(key, fallback) {
   try {
@@ -82,7 +87,15 @@ function parseLines(raw = "", fallback = []) {
   return lines.length ? lines : [...fallback];
 }
 
-export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCustomDeckChanged }) {
+export function createIntimateGamesManager({
+  getAuth,
+  chat,
+  openGamesModal,
+  onCustomDeckChanged,
+  onIntimateStateChanged,
+  onWalletChanged,
+  onCodewordsChanged
+}) {
   const rootEl = document.getElementById("intimate-games-root");
   const walletModal = document.getElementById("wallet-modal");
   const walletListEl = document.getElementById("wallet-list");
@@ -97,6 +110,8 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   let showCustomize = false;
   let showPickerGrid = true;
   let searchQuery = "";
+  let isApplyingRemoteIntimate = false;
+  let intimateSyncDebounce = null;
 
   // Ephemeral game states
   let lastDiceRes = null;
@@ -105,6 +120,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   let heatLv = 1;
   let teaserTimerInt = null;
   let teaserLeft = 60;
+  let teaserEndAtMs = 0;
   let teaserTarget = "🍯 Honey";
   let teaserSecSetting = 60;
   let teaserRunning = false;
@@ -155,6 +171,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   let doubleResult = "";
   let escalatorPhaseIdx = 0;
   let escalatorSecLeft = 20;
+  let escalatorEndAtMs = 0;
   let escalatorRunning = false;
   let escalatorTimerInt = null;
   let afterHoursIdx = 0;
@@ -168,6 +185,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   let freezeZoneIdx = 0;
   let freezeRunning = false;
   let freezeSecLeft = 45;
+  let freezeEndAtMs = 0;
   let freezePausedCue = false;
   let freezeTimerInt = null;
   let kissResult = null;
@@ -208,7 +226,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     if (typeof p.dartResult === "string") dartResult = p.dartResult;
     if (typeof p.teaserTarget === "string") teaserTarget = p.teaserTarget;
     if (typeof p.teaserSecSetting === "number") teaserSecSetting = p.teaserSecSetting;
-    if (typeof p.teaserLeft === "number") teaserLeft = p.teaserLeft;
+    if (typeof p.teaserEndAtMs === "number") teaserEndAtMs = p.teaserEndAtMs;
+    teaserRunning = Boolean(p.teaserRunning) && teaserEndAtMs > Date.now();
+    if (typeof p.teaserLeft === "number") {
+      teaserLeft = resolveSyncedTimerLeft(teaserEndAtMs, teaserRunning, p.teaserLeft);
+    }
     if (p.fantasyVotesA && typeof p.fantasyVotesA === "object") fantasyVotesA = p.fantasyVotesA;
     if (typeof p.fantasyIdx === "number") fantasyIdx = p.fantasyIdx;
     if (typeof p.rapidIdx === "number") rapidIdx = p.rapidIdx;
@@ -219,7 +241,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     if (typeof p.whisperPrompt === "string") whisperPrompt = p.whisperPrompt;
     if (typeof p.bossSelected === "string") bossSelected = p.bossSelected;
     if (typeof p.escalatorPhaseIdx === "number") escalatorPhaseIdx = p.escalatorPhaseIdx;
-    if (typeof p.escalatorSecLeft === "number") escalatorSecLeft = p.escalatorSecLeft;
+    if (typeof p.escalatorEndAtMs === "number") escalatorEndAtMs = p.escalatorEndAtMs;
+    escalatorRunning = Boolean(p.escalatorRunning) && escalatorEndAtMs > Date.now();
+    if (typeof p.escalatorSecLeft === "number") {
+      escalatorSecLeft = resolveSyncedTimerLeft(escalatorEndAtMs, escalatorRunning, p.escalatorSecLeft);
+    }
     if (typeof p.afterHoursIdx === "number") afterHoursIdx = p.afterHoursIdx;
     if (p.afterHoursMode === "truth" || p.afterHoursMode === "dare") afterHoursMode = p.afterHoursMode;
     if (typeof p.auctionPrizeIdx === "number") auctionPrizeIdx = p.auctionPrizeIdx;
@@ -227,7 +253,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     if (typeof p.riskMult === "number") riskMult = p.riskMult;
     if (typeof p.riskDareText === "string") riskDareText = p.riskDareText;
     if (typeof p.freezeZoneIdx === "number") freezeZoneIdx = p.freezeZoneIdx;
-    if (typeof p.freezeSecLeft === "number") freezeSecLeft = p.freezeSecLeft;
+    if (typeof p.freezeEndAtMs === "number") freezeEndAtMs = p.freezeEndAtMs;
+    freezeRunning = Boolean(p.freezeRunning) && freezeEndAtMs > Date.now();
+    if (typeof p.freezeSecLeft === "number") {
+      freezeSecLeft = resolveSyncedTimerLeft(freezeEndAtMs, freezeRunning, p.freezeSecLeft);
+    }
     if (typeof p.iceFireIdx === "number") iceFireIdx = p.iceFireIdx;
     if (Array.isArray(p.blindCards)) blindCards = p.blindCards;
     if (typeof p.blindPickedIdx === "number") blindPickedIdx = p.blindPickedIdx;
@@ -243,11 +273,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     if (typeof p.teasePromptIdx === "number") teasePromptIdx = p.teasePromptIdx;
   }
 
-  function saveIntimateProgress() {
-    writeJson(INTIMATE_PROGRESS_KEY, {
+  function buildIntimateProgressObject() {
+    return {
       activeCat,
       activeGameId,
       wheelTier,
+      wheelResult,
       heatLv,
       stripRound,
       stripScoreA,
@@ -255,12 +286,18 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       stripLastText,
       showPickerGrid,
       lastDiceRes,
-      wheelResult,
+      bottleAngle,
       bottleResult,
       dartResult,
+      scratchReward,
+      scratchRevealed,
+      spicyTier,
+      spicyCard,
       teaserTarget,
       teaserSecSetting,
       teaserLeft,
+      teaserRunning,
+      teaserEndAtMs,
       fantasyVotesA,
       fantasyIdx,
       rapidIdx,
@@ -270,8 +307,16 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       sensorySel,
       whisperPrompt,
       bossSelected,
+      bodyMapZone,
+      bodyMapIntensity,
+      bodyMapAction,
+      positionsResult,
+      tastingCombo,
+      doubleResult,
       escalatorPhaseIdx,
       escalatorSecLeft,
+      escalatorRunning,
+      escalatorEndAtMs,
       afterHoursIdx,
       afterHoursMode,
       auctionPrizeIdx,
@@ -280,20 +325,45 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       riskDareText,
       freezeZoneIdx,
       freezeSecLeft,
+      freezeRunning,
+      freezeEndAtMs,
+      freezePausedCue,
+      kissResult,
       iceFireIdx,
       blindCards,
       blindPickedIdx,
       confessIdx,
       confessTaxIdx,
+      confessRevealedTax,
+      sazaSpinResult,
       cravingPicked,
       blurWord,
       blurHint,
       blurMessage,
+      blurUnlocked,
       lockSecret,
       lockHint,
       lockPass,
+      lockPreviewUnlocked,
       teasePromptIdx
-    });
+    };
+  }
+
+  function scheduleIntimateSyncEmit() {
+    if (isApplyingRemoteIntimate || typeof onIntimateStateChanged !== "function") return;
+    clearTimeout(intimateSyncDebounce);
+    intimateSyncDebounce = setTimeout(() => {
+      onIntimateStateChanged(getIntimateLiveSyncData());
+    }, 180);
+  }
+
+  function saveIntimateProgress() {
+    const snap = buildIntimateProgressObject();
+    writeJson(INTIMATE_PROGRESS_KEY, snap);
+    if (!isApplyingRemoteIntimate) {
+      try { localStorage.setItem(INTIMATE_PROGRESS_AT_KEY, String(Date.now())); } catch {}
+      scheduleIntimateSyncEmit();
+    }
   }
   loadIntimateProgress();
 
@@ -402,23 +472,30 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     return panel;
   }
 
+  function clearIntervalHandles() {
+    clearInterval(teaserTimerInt);
+    teaserTimerInt = null;
+    clearInterval(rapidTimerInt);
+    rapidTimerInt = null;
+    clearInterval(escalatorTimerInt);
+    escalatorTimerInt = null;
+    clearInterval(freezeTimerInt);
+    freezeTimerInt = null;
+  }
+
   function stopLoops() {
     if (scratchAbort) {
       scratchAbort.abort();
       scratchAbort = null;
     }
-    clearInterval(teaserTimerInt);
-    teaserTimerInt = null;
+    clearIntervalHandles();
     teaserRunning = false;
-    clearInterval(rapidTimerInt);
-    rapidTimerInt = null;
+    teaserEndAtMs = 0;
     rapidRunning = false;
-    clearInterval(escalatorTimerInt);
-    escalatorTimerInt = null;
     escalatorRunning = false;
-    clearInterval(freezeTimerInt);
-    freezeTimerInt = null;
+    escalatorEndAtMs = 0;
     freezeRunning = false;
+    freezeEndAtMs = 0;
     if (bottleRaf) {
       cancelAnimationFrame(bottleRaf);
       bottleRaf = null;
@@ -437,10 +514,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   function saveToWallet(title, source = "Intimate Game") {
     const clean = String(title || "").trim();
     if (!clean) return null;
-    const item = createWalletCoupon(clean, source);
+    const item = { ...createWalletCoupon(clean, source), updatedAt: Date.now() };
     const next = [item, ...getWallet()].slice(0, 50);
     writeJson(LOVE_WALLET_KEY, next);
     renderWalletModal();
+    onWalletChanged?.(getWalletSyncData());
     return item;
   }
 
@@ -494,8 +572,11 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         redBtn.innerText = "🎟️ Redeem";
         redBtn.onclick = async () => {
           const { next, redeemedItem } = redeemWalletCoupon(getWallet(), item.id);
-          writeJson(LOVE_WALLET_KEY, next);
+          const nowMs = Date.now();
+          const stamped = next.map(x => x.id === item.id ? { ...x, updatedAt: nowMs } : x);
+          writeJson(LOVE_WALLET_KEY, stamped);
           renderWalletModal();
+          onWalletChanged?.(getWalletSyncData());
           if (redeemedItem) {
             if (walletModal) walletModal.style.display = "none";
             playEmotionSound("gift");
@@ -514,9 +595,13 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       delBtn.innerText = "✕";
       delBtn.setAttribute("aria-label", `Remove ${item.title}`);
       delBtn.onclick = () => {
+        const tomb = readJson(LOVE_WALLET_TOMBSTONES_KEY, {});
+        tomb[item.id] = Date.now();
+        writeJson(LOVE_WALLET_TOMBSTONES_KEY, tomb);
         const next = getWallet().filter(x => x.id !== item.id);
         writeJson(LOVE_WALLET_KEY, next);
         renderWalletModal();
+        onWalletChanged?.(getWalletSyncData());
       };
       card.appendChild(delBtn);
       walletListEl.appendChild(card);
@@ -756,6 +841,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
   }
 
   function renderStage(stageEl) {
+    clearIntervalHandles();
     stageEl.innerHTML = "";
     animateStageReveal(stageEl);
     const meta = INTIMATE_GAMES_META.find(g => g.id === activeGameId) || INTIMATE_GAMES_META[0];
@@ -1095,7 +1181,38 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       });
       const disp = document.createElement("div");
       disp.className = "flirty-wheel-result tabular-nums";
+      if (teaserRunning && teaserEndAtMs > 0) {
+        teaserLeft = Math.max(0, Math.ceil((teaserEndAtMs - Date.now()) / 1000));
+        if (teaserLeft <= 0) {
+          teaserRunning = false;
+          teaserEndAtMs = 0;
+        }
+      }
       disp.innerText = `${teaserTarget} Slow Tease\n⏱️ ${teaserLeft}s`;
+      const bindTeaserInterval = () => {
+        clearInterval(teaserTimerInt);
+        teaserTimerInt = setInterval(() => {
+          if (!disp.isConnected || !teaserRunning) {
+            clearInterval(teaserTimerInt);
+            teaserTimerInt = null;
+            return;
+          }
+          teaserLeft = Math.max(0, Math.ceil((teaserEndAtMs - Date.now()) / 1000));
+          disp.innerText = `${teaserTarget} Slow Tease\n⏱️ ${teaserLeft}s`;
+          if (teaserLeft <= 0) {
+            clearInterval(teaserTimerInt);
+            teaserTimerInt = null;
+            teaserRunning = false;
+            teaserEndAtMs = 0;
+            saveIntimateProgress();
+            playEmotionSound("gift");
+            disp.innerText = `🔥 ${teaserTarget} Timer Complete!`;
+          }
+        }, 250);
+      };
+      if (teaserRunning && teaserEndAtMs > Date.now()) {
+        bindTeaserInterval();
+      }
       const row = document.createElement("div");
       row.className = "game-btn-row";
       const startB = document.createElement("button");
@@ -1104,19 +1221,18 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       startB.innerText = teaserRunning ? "⏸ Pause" : "▶ Start Timer";
       startB.onclick = () => {
         if (teaserRunning) {
-          clearInterval(teaserTimerInt); teaserRunning = false; renderStage(stageEl);
+          teaserLeft = Math.max(0, Math.ceil((teaserEndAtMs - Date.now()) / 1000));
+          clearInterval(teaserTimerInt);
+          teaserTimerInt = null;
+          teaserRunning = false;
+          teaserEndAtMs = 0;
+          saveIntimateProgress();
+          renderStage(stageEl);
         } else {
           if (teaserLeft <= 0) teaserLeft = teaserSecSetting;
           teaserRunning = true;
-          teaserTimerInt = setInterval(() => {
-            teaserLeft--;
-            disp.innerText = `${teaserTarget} Slow Tease\n⏱️ ${Math.max(0, teaserLeft)}s`;
-            if (teaserLeft <= 0) {
-              clearInterval(teaserTimerInt); teaserRunning = false;
-              playEmotionSound("gift");
-              disp.innerText = `🔥 ${teaserTarget} Timer Complete!`;
-            }
-          }, 1000);
+          teaserEndAtMs = Date.now() + teaserLeft * 1000;
+          saveIntimateProgress();
           renderStage(stageEl);
         }
       };
@@ -1664,7 +1780,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         });
         const resetScoreB = document.createElement("button");
         resetScoreB.type = "button"; resetScoreB.className = "game-mini-btn"; resetScoreB.innerText = "🧹 Reset All Counts to 0";
-        resetScoreB.onclick = () => { writeJson(KISS_COUNTER_KEY, {}); renderStage(stageEl); };
+        resetScoreB.onclick = () => {
+          writeJson(KISS_COUNTER_KEY, {});
+          try { localStorage.setItem(KISS_COUNTER_META_KEY, String(Date.now())); } catch {}
+          scheduleIntimateSyncEmit();
+          renderStage(stageEl);
+        };
         stageEl.appendChild(resetScoreB);
         return;
       }
@@ -1679,10 +1800,23 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         grp.className = "care-head-actions";
         const minus = document.createElement("button");
         minus.type = "button"; minus.className = "game-mini-btn"; minus.innerText = "-1";
-        minus.onclick = () => { stats[key] = Math.max(0, (stats[key] || 0) - 1); writeJson(KISS_COUNTER_KEY, stats); renderStage(stageEl); };
+        minus.onclick = () => {
+          stats[key] = Math.max(0, (stats[key] || 0) - 1);
+          writeJson(KISS_COUNTER_KEY, stats);
+          try { localStorage.setItem(KISS_COUNTER_META_KEY, String(Date.now())); } catch {}
+          scheduleIntimateSyncEmit();
+          renderStage(stageEl);
+        };
         const plus = document.createElement("button");
         plus.type = "button"; plus.className = "game-mini-btn active"; plus.innerText = "+1";
-        plus.onclick = () => { stats[key] = (stats[key] || 0) + 1; writeJson(KISS_COUNTER_KEY, stats); playEmotionSound("kiss"); renderStage(stageEl); };
+        plus.onclick = () => {
+          stats[key] = (stats[key] || 0) + 1;
+          writeJson(KISS_COUNTER_KEY, stats);
+          try { localStorage.setItem(KISS_COUNTER_META_KEY, String(Date.now())); } catch {}
+          scheduleIntimateSyncEmit();
+          playEmotionSound("kiss");
+          renderStage(stageEl);
+        };
         grp.append(minus, plus);
         row.append(lbl, grp);
         stageEl.appendChild(row);
@@ -2200,24 +2334,31 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       disp.innerText = `${curPhase.title}\n${curPhase.desc}\n⏱️ ${escalatorSecLeft}s`;
       const row = document.createElement("div"); row.className = "game-btn-row";
       const startB = document.createElement("button");
-      startB.type = "button"; startB.className = "modal-btn primary";
-      startB.innerText = escalatorRunning ? "⏸ Pause" : "▶ Start Rush";
-      startB.onclick = () => {
-        if (escalatorRunning) {
-          clearInterval(escalatorTimerInt); escalatorRunning = false; renderStage(stageEl);
-          return;
-        }
-        escalatorRunning = true;
+      if (escalatorRunning && escalatorEndAtMs > 0) {
+        escalatorSecLeft = Math.max(0, Math.ceil((escalatorEndAtMs - Date.now()) / 1000));
+      }
+      const bindEscalatorInterval = () => {
+        clearInterval(escalatorTimerInt);
         escalatorTimerInt = setInterval(() => {
-          escalatorSecLeft--;
+          if (!disp.isConnected || !escalatorRunning) {
+            clearInterval(escalatorTimerInt);
+            escalatorTimerInt = null;
+            return;
+          }
+          escalatorSecLeft = Math.max(0, Math.ceil((escalatorEndAtMs - Date.now()) / 1000));
           if (escalatorSecLeft <= 0) {
             if (escalatorPhaseIdx < phases.length - 1) {
               escalatorPhaseIdx++;
               escalatorSecLeft = escalatorPhaseIdx === 1 ? 30 : 45;
+              escalatorEndAtMs = Date.now() + escalatorSecLeft * 1000;
+              saveIntimateProgress();
               playEmotionSound("love");
             } else {
               clearInterval(escalatorTimerInt);
+              escalatorTimerInt = null;
               escalatorRunning = false;
+              escalatorEndAtMs = 0;
+              saveIntimateProgress();
               playEmotionSound("gift");
               disp.innerText = "🔥 All 3 Phases Complete! Full Honey/Chocolate Wave Unlocked!";
               return;
@@ -2225,14 +2366,30 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
           }
           const cp = phases[escalatorPhaseIdx] || phases[0];
           disp.innerText = `${cp.title}\n${cp.desc}\n⏱️ ${escalatorSecLeft}s`;
-        }, 1000);
+        }, 250);
+      };
+      if (escalatorRunning && escalatorEndAtMs > 0) {
+        bindEscalatorInterval();
+      }
+      startB.type = "button"; startB.className = "modal-btn primary";
+      startB.innerText = escalatorRunning ? "⏸ Pause" : "▶ Start Rush";
+      startB.onclick = () => {
+        if (escalatorRunning) {
+          escalatorSecLeft = Math.max(1, Math.ceil((escalatorEndAtMs - Date.now()) / 1000));
+          clearInterval(escalatorTimerInt); escalatorTimerInt = null; escalatorRunning = false; escalatorEndAtMs = 0; saveIntimateProgress(); renderStage(stageEl);
+          return;
+        }
+        escalatorRunning = true;
+        escalatorEndAtMs = Date.now() + Math.max(1, escalatorSecLeft) * 1000;
+        saveIntimateProgress();
         renderStage(stageEl);
       };
       const nextB = document.createElement("button"); nextB.type = "button"; nextB.className = "modal-btn"; nextB.innerText = "⏭ Next Phase";
       nextB.onclick = () => {
-        clearInterval(escalatorTimerInt); escalatorRunning = false;
+        clearInterval(escalatorTimerInt); escalatorRunning = false; escalatorEndAtMs = 0;
         escalatorPhaseIdx = (escalatorPhaseIdx + 1) % phases.length;
         escalatorSecLeft = escalatorPhaseIdx === 0 ? 20 : escalatorPhaseIdx === 1 ? 30 : 45;
+        saveIntimateProgress();
         renderStage(stageEl);
       };
       const sendB = document.createElement("button"); sendB.type = "button"; sendB.className = "modal-btn"; sendB.innerText = "💬 Chat Task";
@@ -2403,26 +2560,32 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         return;
       }
       const curZone = zones[freezeZoneIdx % zones.length];
+      if (freezeRunning && freezeEndAtMs > 0) {
+        freezeSecLeft = Math.max(0, Math.ceil((freezeEndAtMs - Date.now()) / 1000));
+        if (freezeSecLeft <= 0) {
+          freezeRunning = false;
+          freezeEndAtMs = 0;
+          freezePausedCue = false;
+        }
+      }
       const disp = document.createElement("div");
       disp.className = "flirty-wheel-result tabular-nums";
       disp.innerText = freezePausedCue
         ? `🧊 FREEZE! Bilkul mat hilna — sirf deep eye contact! (${freezeSecLeft}s)`
         : `${curZone}\nUltra Slow Tease • ⏱️ ${freezeSecLeft}s`;
 
-      const row = document.createElement("div"); row.className = "game-btn-row";
-      const startB = document.createElement("button");
-      startB.type = "button"; startB.className = "modal-btn primary";
-      startB.innerText = freezeRunning ? "⏸ Pause" : "▶ Start 45s";
-      startB.onclick = () => {
-        if (freezeRunning) {
-          clearInterval(freezeTimerInt); freezeRunning = false; renderStage(stageEl); return;
-        }
-        if (freezeSecLeft <= 0) freezeSecLeft = 45;
-        freezeRunning = true;
+      const bindFreezeInterval = () => {
+        clearInterval(freezeTimerInt);
         freezeTimerInt = setInterval(() => {
-          freezeSecLeft--;
+          if (!disp.isConnected || !freezeRunning) {
+            clearInterval(freezeTimerInt);
+            freezeTimerInt = null;
+            return;
+          }
+          freezeSecLeft = Math.max(0, Math.ceil((freezeEndAtMs - Date.now()) / 1000));
           if (freezeSecLeft <= 0) {
-            clearInterval(freezeTimerInt); freezeRunning = false; freezePausedCue = false;
+            clearInterval(freezeTimerInt); freezeTimerInt = null; freezeRunning = false; freezeEndAtMs = 0; freezePausedCue = false;
+            saveIntimateProgress();
             playEmotionSound("gift");
             disp.innerText = `🔥 ${curZone} Slow-Mo Session Complete!`;
             return;
@@ -2430,14 +2593,32 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
           disp.innerText = freezePausedCue
             ? `🧊 FREEZE! Bilkul mat hilna (${freezeSecLeft}s)`
             : `${curZone}\nUltra Slow Tease • ⏱️ ${freezeSecLeft}s`;
-        }, 1000);
+        }, 250);
+      };
+      if (freezeRunning && freezeEndAtMs > Date.now()) {
+        bindFreezeInterval();
+      }
+
+      const row = document.createElement("div"); row.className = "game-btn-row";
+      const startB = document.createElement("button");
+      startB.type = "button"; startB.className = "modal-btn primary";
+      startB.innerText = freezeRunning ? "⏸ Pause" : "▶ Start 45s";
+      startB.onclick = () => {
+        if (freezeRunning) {
+          freezeSecLeft = Math.max(0, Math.ceil((freezeEndAtMs - Date.now()) / 1000));
+          clearInterval(freezeTimerInt); freezeTimerInt = null; freezeRunning = false; freezeEndAtMs = 0; saveIntimateProgress(); renderStage(stageEl); return;
+        }
+        if (freezeSecLeft <= 0) freezeSecLeft = 45;
+        freezeRunning = true;
+        freezeEndAtMs = Date.now() + freezeSecLeft * 1000;
+        saveIntimateProgress();
         renderStage(stageEl);
       };
       const frzB = document.createElement("button"); frzB.type = "button"; frzB.className = "modal-btn";
       frzB.innerText = freezePausedCue ? "🔥 Resume Motion" : "🧊 FREEZE CUE!";
-      frzB.onclick = () => { freezePausedCue = !freezePausedCue; playEmotionSound("chime"); renderStage(stageEl); };
+      frzB.onclick = () => { freezePausedCue = !freezePausedCue; saveIntimateProgress(); playEmotionSound("chime"); renderStage(stageEl); };
       const znB = document.createElement("button"); znB.type = "button"; znB.className = "modal-btn"; znB.innerText = "🔄 Zone";
-      znB.onclick = () => { freezeZoneIdx = (freezeZoneIdx + 1) % zones.length; renderStage(stageEl); };
+      znB.onclick = () => { freezeZoneIdx = (freezeZoneIdx + 1) % zones.length; saveIntimateProgress(); renderStage(stageEl); };
       const sendB = document.createElement("button"); sendB.type = "button"; sendB.className = "modal-btn"; sendB.innerText = "💬 Chat Task";
       sendB.onclick = () => sendToChat({
         kind: "intimate_dare",
@@ -2746,6 +2927,7 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
 
   function renderIntimateHub() {
     if (!rootEl) return;
+    clearIntervalHandles();
     rootEl.innerHTML = "";
 
     // Customizable 4-Codeword Glossary Bar (Honey / Chocolate / Mountain / Mam)
@@ -2818,6 +3000,8 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         });
         customCodewords = nextMap;
         writeJson(CUSTOM_CODEWORDS_KEY, customCodewords);
+        try { localStorage.setItem(CODEWORDS_META_KEY, String(Date.now())); } catch {}
+        onCodewordsChanged?.(getCodewordsSyncData());
         showCodewordEditor = false;
         playEmotionSound("gift");
         renderIntimateHub();
@@ -2829,6 +3013,8 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
       rstCwBtn.onclick = () => {
         customCodewords = {};
         writeJson(CUSTOM_CODEWORDS_KEY, customCodewords);
+        try { localStorage.setItem(CODEWORDS_META_KEY, String(Date.now())); } catch {}
+        onCodewordsChanged?.(getCodewordsSyncData());
         showCodewordEditor = false;
         renderIntimateHub();
       };
@@ -2909,7 +3095,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
         return matchCat && matchQ;
       });
       if (!list.length) {
-        grid.innerHTML = `<p class="game-card-sub" style="grid-column:1/-1;text-align:center;">Koi game nahi mila "${searchQuery}" ke liye 🔍</p>`;
+        const emptyP = document.createElement("p");
+        emptyP.className = "game-card-sub";
+        emptyP.style.gridColumn = "1/-1";
+        emptyP.style.textAlign = "center";
+        emptyP.innerText = `Koi game nahi mila "${searchQuery}" ke liye 🔍`;
+        grid.appendChild(emptyP);
       } else {
         list.forEach(g => {
           const card = document.createElement("button");
@@ -3698,9 +3889,121 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
 
   function claimWalletGift(giftObj) {
     const { next, added } = receiveWalletGift(getWallet(), giftObj);
-    writeJson(LOVE_WALLET_KEY, next);
+    const nowMs = Date.now();
+    const stamped = next.map((x, idx) => idx === 0 && added ? { ...x, updatedAt: nowMs } : x);
+    writeJson(LOVE_WALLET_KEY, stamped);
     renderWalletModal();
+    if (added) onWalletChanged?.(getWalletSyncData());
     return Boolean(added);
+  }
+
+  function getWalletSyncData() {
+    return {
+      items: getWallet(),
+      tombstones: readJson(LOVE_WALLET_TOMBSTONES_KEY, {})
+    };
+  }
+
+  function applyRemoteWalletSync(packet) {
+    if (!packet || typeof packet !== "object") return;
+    const merged = mergeSyncedCollection(
+      getWallet(),
+      Array.isArray(packet.items) ? packet.items : [],
+      readJson(LOVE_WALLET_TOMBSTONES_KEY, {}),
+      packet.tombstones || {},
+      50
+    );
+    writeJson(LOVE_WALLET_KEY, merged.items);
+    writeJson(LOVE_WALLET_TOMBSTONES_KEY, merged.tombstones);
+    if (walletModal?.style.display === "flex") renderWalletModal();
+  }
+
+  function getCodewordsSyncData() {
+    return {
+      map: readJson(CUSTOM_CODEWORDS_KEY, {}),
+      at: Number(localStorage.getItem(CODEWORDS_META_KEY) || "0")
+    };
+  }
+
+  function applyRemoteCodewordsSync(packet) {
+    if (!packet || !packet.map || typeof packet.map !== "object") return;
+    const localAt = Number(localStorage.getItem(CODEWORDS_META_KEY) || "0");
+    if (Number(packet.at || 0) <= localAt) return;
+    customCodewords = packet.map;
+    writeJson(CUSTOM_CODEWORDS_KEY, customCodewords);
+    try { localStorage.setItem(CODEWORDS_META_KEY, String(packet.at)); } catch {}
+    if (rootEl && document.getElementById("games-modal")?.style.display === "flex") {
+      renderIntimateHub();
+    }
+  }
+
+  function getIntimateLiveSyncData() {
+    return {
+      progress: buildIntimateProgressObject(),
+      progressAt: Number(localStorage.getItem(INTIMATE_PROGRESS_AT_KEY) || "0"),
+      kisses: readJson(KISS_COUNTER_KEY, {}),
+      kissesAt: Number(localStorage.getItem(KISS_COUNTER_META_KEY) || "0")
+    };
+  }
+
+  function applyRemoteIntimateLiveSync(packet) {
+    if (!packet || typeof packet !== "object") return;
+    isApplyingRemoteIntimate = true;
+    try {
+      const localKissesAt = Number(localStorage.getItem(KISS_COUNTER_META_KEY) || "0");
+      if (packet.kisses && typeof packet.kisses === "object") {
+        const mergedKisses = mergeKeyedNumericCounters(
+          readJson(KISS_COUNTER_KEY, {}),
+          packet.kisses,
+          localKissesAt,
+          Number(packet.kissesAt || 0)
+        );
+        writeJson(KISS_COUNTER_KEY, mergedKisses);
+        if (Number(packet.kissesAt || 0) > localKissesAt) {
+          try { localStorage.setItem(KISS_COUNTER_META_KEY, String(packet.kissesAt)); } catch {}
+        }
+      }
+
+      const localProgAt = Number(localStorage.getItem(INTIMATE_PROGRESS_AT_KEY) || "0");
+      const p = packet.progress;
+      if (p && typeof p === "object" && Number(packet.progressAt || 0) > localProgAt) {
+        try {
+          localStorage.setItem(INTIMATE_PROGRESS_AT_KEY, String(packet.progressAt));
+        } catch {}
+        const normalized = { ...p };
+        normalized.teaserLeft = resolveSyncedTimerLeft(p.teaserEndAtMs, p.teaserRunning, p.teaserLeft);
+        normalized.escalatorSecLeft = resolveSyncedTimerLeft(p.escalatorEndAtMs, p.escalatorRunning, p.escalatorSecLeft);
+        normalized.freezeSecLeft = resolveSyncedTimerLeft(p.freezeEndAtMs, p.freezeRunning, p.freezeSecLeft);
+        writeJson(INTIMATE_PROGRESS_KEY, normalized);
+        loadIntimateProgress();
+        if (typeof normalized.wheelResult === "string") wheelResult = normalized.wheelResult;
+        if (typeof normalized.bottleResult === "string") bottleResult = normalized.bottleResult;
+        if (typeof normalized.bottleAngle === "number") bottleAngle = normalized.bottleAngle;
+        if (typeof normalized.dartResult === "string") dartResult = normalized.dartResult;
+        if (typeof normalized.scratchReward === "string") scratchReward = normalized.scratchReward;
+        if (typeof normalized.scratchRevealed === "boolean") scratchRevealed = normalized.scratchRevealed;
+        if (normalized.spicyTier) spicyTier = normalized.spicyTier;
+        if (normalized.spicyCard !== undefined) spicyCard = normalized.spicyCard;
+        if (normalized.bodyMapZone) bodyMapZone = normalized.bodyMapZone;
+        if (normalized.bodyMapIntensity) bodyMapIntensity = normalized.bodyMapIntensity;
+        if (normalized.bodyMapAction) bodyMapAction = normalized.bodyMapAction;
+        if (typeof normalized.positionsResult === "string") positionsResult = normalized.positionsResult;
+        if (normalized.tastingCombo !== undefined) tastingCombo = normalized.tastingCombo;
+        if (typeof normalized.doubleResult === "string") doubleResult = normalized.doubleResult;
+        if (typeof normalized.sazaSpinResult === "string") sazaSpinResult = normalized.sazaSpinResult;
+        if (normalized.kissResult !== undefined) kissResult = normalized.kissResult;
+        if (typeof normalized.blurUnlocked === "boolean") blurUnlocked = normalized.blurUnlocked;
+        if (typeof normalized.lockPreviewUnlocked === "boolean") lockPreviewUnlocked = normalized.lockPreviewUnlocked;
+        if (typeof normalized.confessRevealedTax === "boolean") confessRevealedTax = normalized.confessRevealedTax;
+        if (typeof normalized.freezePausedCue === "boolean") freezePausedCue = normalized.freezePausedCue;
+      }
+
+      if (rootEl && document.getElementById("games-modal")?.style.display === "flex") {
+        renderIntimateHub();
+      }
+    } finally {
+      isApplyingRemoteIntimate = false;
+    }
   }
 
   return {
@@ -3718,6 +4021,12 @@ export function createIntimateGamesManager({ getAuth, chat, openGamesModal, onCu
     },
     openIntimateChallenge() {
       openGamesModal?.("intimate");
-    }
+    },
+    getWalletSyncData,
+    applyRemoteWalletSync,
+    getCodewordsSyncData,
+    applyRemoteCodewordsSync,
+    getIntimateLiveSyncData,
+    applyRemoteIntimateLiveSync
   };
 }
