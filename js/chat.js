@@ -13,7 +13,9 @@ import {
   upsertGameSyncEntry,
   isLiveGameFinished,
   extractActiveLiveGameIds,
-  pickMediaUploadBudget
+  pickMediaUploadBudget,
+  computeNextTextareaHeight,
+  shouldUpdatePartnerReadCursor
 } from "../shared/chatLogic.js";
 import {
   EMOJI_SECTIONS,
@@ -164,12 +166,20 @@ export function createChatManager({
   let walletGiftHandler = null;
   let messagesChangedHandler = null;
   const liveGameDocUnsubs = new Map();
+  const symBubbleControllers = new Map();
   let editingMsgId = null;
   const viewOnceCheck = document.getElementById("view-once-checkbox");
   const viewOnceBtn = document.getElementById("view-once-btn");
   const teaseBlurCheck = document.getElementById("tease-blur-checkbox");
   const teaseBlurBtn = document.getElementById("tease-blur-btn");
   let inlineNoticeTimer = null;
+  let saveMsgCacheTimer = null;
+  let lastPinnedSig = "";
+  let lastActiveLiveGamesJson = "";
+  let lastTextareaHeightPx = 0;
+  let lastTextareaLen = 0;
+  let lastActivityPingMs = 0;
+  let emojiPickerRendered = false;
 
   function showInlineChatNotice(msg) {
     if (!msg) return;
@@ -240,7 +250,9 @@ export function createChatManager({
     onDisappearChanged?.({ hours: next, at: nowMs });
   });
 
-  function saveMsgCache() {
+  function flushMsgCacheImmediate() {
+    clearTimeout(saveMsgCacheTimer);
+    saveMsgCacheTimer = null;
     try {
       const arr = sortMessages([...messagesMap.values()])
         .filter(m => !m.isPending && !isMessageExpired(m.decrypted))
@@ -261,6 +273,23 @@ export function createChatManager({
         });
       localStorage.setItem(MSG_CACHE_KEY, JSON.stringify(arr));
     } catch {}
+  }
+
+  function saveMsgCache(immediate = false) {
+    if (immediate) {
+      flushMsgCacheImmediate();
+      return;
+    }
+    if (saveMsgCacheTimer) clearTimeout(saveMsgCacheTimer);
+    saveMsgCacheTimer = setTimeout(() => {
+      flushMsgCacheImmediate();
+    }, 350);
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+      if (saveMsgCacheTimer) flushMsgCacheImmediate();
+    });
   }
 
   function loadMsgCache() {
@@ -766,7 +795,12 @@ export function createChatManager({
   function setPinnedBarState(pinnedObj) {
     currentPinned = pinnedObj || null;
     if (!pinnedBar) return;
-    if (currentPinned?.id && currentPinned?.preview) {
+    const nextSig = currentPinned?.id && currentPinned?.preview
+      ? `${currentPinned.id}|${currentPinned.preview}`
+      : "";
+    if (nextSig === lastPinnedSig) return;
+    lastPinnedSig = nextSig;
+    if (nextSig) {
       pinnedPreviewEl.innerText = currentPinned.preview;
       pinnedBar.style.display = "flex";
     } else {
@@ -1171,7 +1205,7 @@ export function createChatManager({
         ${sym.veil ? `<div class="cw-veil-overlay sym-veil-overlay"><span>🫣 Tap to Reveal Warmth</span></div>` : ""}
       `;
       const mountEl = sBox.querySelector(".sym-card-interactive-mount");
-      mountInteractiveSymbolicScene(mountEl, {
+      const bubbleSymCtrl = mountInteractiveSymbolicScene(mountEl, {
         sceneId: sym.sceneId || "choc_honey_dip",
         syncId: cardSyncId,
         initialProgress: 0.25,
@@ -1192,6 +1226,9 @@ export function createChatManager({
           });
         }
       });
+      if (bubbleSymCtrl) {
+        symBubbleControllers.set(m.id, bubbleSymCtrl);
+      }
 
       const warmBtn = document.createElement("button");
       warmBtn.type = "button";
@@ -1716,6 +1753,11 @@ export function createChatManager({
     const { toRemove, toUpsert } = diffMessageIds(renderedOrder, sorted);
 
     toRemove.forEach(id => {
+      const symCtrl = symBubbleControllers.get(id);
+      if (symCtrl) {
+        symCtrl.destroy?.();
+        symBubbleControllers.delete(id);
+      }
       const entry = renderedElements.get(id);
       if (entry?.el) entry.el.remove();
       renderedElements.delete(id);
@@ -1730,6 +1772,11 @@ export function createChatManager({
       let el = existing?.el;
 
       if (!el || existing.sig !== sig) {
+        const oldSymCtrl = symBubbleControllers.get(msg.id);
+        if (oldSymCtrl) {
+          oldSymCtrl.destroy?.();
+          symBubbleControllers.delete(msg.id);
+        }
         const shouldAnimate = Boolean(isNew && hasInitialRendered);
         const nextEl = buildBubbleElement(msg, shouldAnimate);
         if (el && el.parentNode === messagesContainer) {
@@ -1785,7 +1832,11 @@ export function createChatManager({
       mergedIds.push(id);
     });
     const desiredIds = mergedIds.slice(0, 8);
-    writeJson(ACTIVE_LIVE_GAMES_KEY, desiredIds);
+    const desiredJson = JSON.stringify(desiredIds);
+    if (desiredJson !== lastActiveLiveGamesJson) {
+      lastActiveLiveGamesJson = desiredJson;
+      writeJson(ACTIVE_LIVE_GAMES_KEY, desiredIds);
+    }
 
     const desiredSet = new Set(desiredIds);
     for (const [id, unsub] of liveGameDocUnsubs.entries()) {
@@ -1880,6 +1931,9 @@ export function createChatManager({
       const tick = el.querySelector(".msg-tick");
       if (!tick) return;
       const isRead = m.createdAtSec > 0 && partnerLastReadMs >= m.createdAtSec * 1000;
+      const nextState = isRead ? "1" : "0";
+      if (tick.dataset.readState === nextState) return;
+      tick.dataset.readState = nextState;
       tick.innerText = isRead ? "✓✓" : "✓";
       tick.style.color = isRead ? "#53bdeb" : "rgba(255,255,255,0.75)";
     });
@@ -2087,6 +2141,7 @@ export function createChatManager({
   function closeQuickChocolateBar() {
     if (quickChocBar) quickChocBar.style.display = "none";
     codewordCardBtn?.classList.remove("active");
+    symPreviewCtrl?.pause?.();
   }
 
   function emitChocolateLiveSync(packet = {}) {
@@ -2167,7 +2222,9 @@ export function createChatManager({
     emojiPicker.style.display = "none";
     if (quickRepliesBar) quickRepliesBar.style.display = "none";
     messageInput.value = "";
-    messageInput.style.height = "auto";
+    messageInput.style.height = "";
+    lastTextareaHeightPx = 0;
+    lastTextareaLen = 0;
     inputArea?.classList.remove("has-text");
     closeMediaBar();
     playEmotionSound("chime");
@@ -2616,15 +2673,43 @@ export function createChatManager({
     closeMediaBar();
   });
 
+  function syncTextareaHeight(forceRecheck = false) {
+    const val = messageInput.value;
+    const hasText = val.trim().length > 0;
+    inputArea?.classList.toggle("has-text", hasText);
+    if (!hasText) {
+      if (lastTextareaHeightPx !== 0) {
+        messageInput.style.height = "";
+        lastTextareaHeightPx = 0;
+      }
+      lastTextareaLen = val.length;
+      return;
+    }
+    const shrunk = val.length < lastTextareaLen;
+    lastTextareaLen = val.length;
+    if (forceRecheck || shrunk || lastTextareaHeightPx === 0) {
+      messageInput.style.height = "auto";
+      lastTextareaHeightPx = 0;
+    }
+    const next = computeNextTextareaHeight({
+      scrollHeight: messageInput.scrollHeight,
+      currentHeight: lastTextareaHeightPx,
+      maxHeight: 100,
+      hasText: true
+    });
+    if (next.changed) {
+      messageInput.style.height = next.heightPx + "px";
+      lastTextareaHeightPx = next.heightPx;
+    }
+  }
+
   quickRepliesBar?.querySelectorAll(".quick-reply-chip[data-qr]").forEach(chip => {
     chip.addEventListener("click", e => {
       e.stopPropagation();
       const qr = chip.dataset.qr || "";
       if (!qr) return;
       messageInput.value = messageInput.value ? `${messageInput.value.trimEnd()} ${qr}` : qr;
-      messageInput.style.height = "auto";
-      messageInput.style.height = Math.min(messageInput.scrollHeight, 100) + "px";
-      inputArea?.classList.toggle("has-text", Boolean(messageInput.value.trim()));
+      syncTextareaHeight(true);
       quickRepliesBar.style.display = "none";
       quickRepliesBtn?.classList.remove("active");
       messageInput.focus();
@@ -2646,17 +2731,19 @@ export function createChatManager({
   });
 
   messageInput.addEventListener("input", function () {
-    onActivity?.();
-    this.style.height = "auto";
-    this.style.height = Math.min(this.scrollHeight, 100) + "px";
-    inputArea?.classList.toggle("has-text", Boolean(this.value.trim()));
+    const nowMs = Date.now();
+    if (nowMs - lastActivityPingMs > 800) {
+      lastActivityPingMs = nowMs;
+      onActivity?.();
+    }
+    syncTextareaHeight(false);
     if (this.value.trim()) closeMediaBar();
     const user = getAuth()?.currentUser;
     const db = getDb();
     if (!user || !db) return;
     if (!isTyping) {
       isTyping = true;
-      setDoc(doc(db, "status", user.uid), { typing: true, lastActiveAt: Date.now() }, { merge: true }).catch(() => {});
+      setDoc(doc(db, "status", user.uid), { typing: true, lastActiveAt: nowMs }, { merge: true }).catch(() => {});
     }
     clearTimeout(typingTimeout);
     typingTimeout = setTimeout(() => {
@@ -2667,15 +2754,21 @@ export function createChatManager({
   });
 
   emojiPicker.addEventListener("click", e => e.stopPropagation());
-  epSearchInput?.addEventListener("input", renderComposerEmojiPicker);
-  renderComposerEmojiPicker();
+  epSearchInput?.addEventListener("input", () => {
+    emojiPickerRendered = true;
+    renderComposerEmojiPicker();
+  });
 
   document.getElementById("emoji-btn").addEventListener("click", e => {
     e.stopPropagation();
     const opening = emojiPicker.style.display !== "flex";
     if (opening) {
+      const hadSearch = Boolean(epSearchInput?.value);
       if (epSearchInput) epSearchInput.value = "";
-      renderComposerEmojiPicker();
+      if (!emojiPickerRendered || hadSearch) {
+        emojiPickerRendered = true;
+        renderComposerEmojiPicker();
+      }
       emojiPicker.style.display = "flex";
     } else {
       emojiPicker.style.display = "none";
@@ -2916,44 +3009,52 @@ export function createChatManager({
   const symCaptionInput = document.getElementById("symbolic-caption-input");
   const symSendBtn = document.getElementById("send-symbolic-card-btn");
 
-  const symPreviewCtrl = symPreviewEl
-    ? mountInteractiveSymbolicScene(symPreviewEl, {
-        sceneId: selectedSymbolicSceneId,
-        initialProgress: 0.3,
-        autoPlay: true,
-        isPreview: true,
-        onStageClick: (scene, curProgress) => {
-          playEmotionSound("love");
-          const cap = (symCaptionInput?.value || "").trim() || scene.defaultCaption;
-          const liveSyncId = createSymbolicSyncId();
-          closeQuickChocolateBar();
-          openInteractiveLiveStage({
-            sceneId: scene.id,
-            syncId: liveSyncId,
-            caption: cap,
-            initialProgress: curProgress,
-            autoPlay: false,
-            onSyncEmit: emitChocolateLiveSync,
-            onSendCard: async ({ sceneId, syncId }) => {
-              const card = buildSymbolicCardPayload({
-                sceneId,
-                caption: cap,
-                veil: symbolicVeilEnabled,
-                syncId
-              });
-              if (symCaptionInput) symCaptionInput.value = "";
-              playEmotionSound("love");
-              await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
-            },
-            onWarmBack: async ({ scene: s }) => sendWarmthBackForScene(s),
-            onPeak: () => playEmotionSound("love")
-          });
-        }
-      })
-    : null;
+  let symPreviewCtrl = null;
+  let quickChocInitialized = false;
+  let renderedSymCategory = "";
+
+  function ensureSymPreviewMounted() {
+    if (symPreviewCtrl || !symPreviewEl) return symPreviewCtrl;
+    symPreviewCtrl = mountInteractiveSymbolicScene(symPreviewEl, {
+      sceneId: selectedSymbolicSceneId,
+      initialProgress: 0.3,
+      autoPlay: true,
+      isPreview: true,
+      onStageClick: (scene, curProgress) => {
+        playEmotionSound("love");
+        const cap = (symCaptionInput?.value || "").trim() || scene.defaultCaption;
+        const liveSyncId = createSymbolicSyncId();
+        closeQuickChocolateBar();
+        openInteractiveLiveStage({
+          sceneId: scene.id,
+          syncId: liveSyncId,
+          caption: cap,
+          initialProgress: curProgress,
+          autoPlay: false,
+          onSyncEmit: emitChocolateLiveSync,
+          onSendCard: async ({ sceneId, syncId }) => {
+            const card = buildSymbolicCardPayload({
+              sceneId,
+              caption: cap,
+              veil: symbolicVeilEnabled,
+              syncId
+            });
+            if (symCaptionInput) symCaptionInput.value = "";
+            playEmotionSound("love");
+            await sendEncryptedMessage({ symbolicCard: card, closenessFx: card.fx }, "letter");
+          },
+          onWarmBack: async ({ scene: s }) => sendWarmthBackForScene(s),
+          onPeak: () => playEmotionSound("love")
+        });
+      }
+    });
+    return symPreviewCtrl;
+  }
 
   function renderSymbolicSceneChips(category = "chocolate") {
     if (!symGrid) return;
+    if (renderedSymCategory === category && symGrid.childElementCount > 0) return;
+    renderedSymCategory = category;
     const filtered = SYMBOLIC_INTERACTIVE_SCENES.filter(s => s.category === category);
     const list = filtered.length ? filtered : SYMBOLIC_INTERACTIVE_SCENES;
     if (!list.some(s => s.id === selectedSymbolicSceneId)) {
@@ -2976,7 +3077,7 @@ export function createChatManager({
         selectedSymbolicSceneId = scene.id;
         symGrid.querySelectorAll(".symbolic-scene-chip").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
-        symPreviewCtrl?.setScene(scene.id);
+        ensureSymPreviewMounted()?.setScene(scene.id);
         if (symCaptionInput && !symCaptionInput.value.trim()) {
           symCaptionInput.placeholder = scene.defaultCaption;
         }
@@ -2985,8 +3086,58 @@ export function createChatManager({
     });
   }
 
+  function ensureQuickChocInit() {
+    ensureSymPreviewMounted();
+    if (quickChocInitialized) return;
+    quickChocInitialized = true;
+    renderSymbolicSceneChips(activeChocTab === "cards" ? "chocolate" : activeChocTab);
+    if (cwPresetGrid) {
+      cwPresetGrid.replaceChildren();
+      CODEWORD_CARD_PRESETS.forEach(p => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "codeword-preset-chip" + (p.key === selectedCodewordPreset ? " active" : "");
+        btn.innerHTML = `<span class="cw-chip-art">${buildCodewordArtworkSvg(p.variant)}</span><span class="cw-chip-lbl">${escapeHtml(p.emoji)} ${escapeHtml(p.title.replace(" Card", ""))}</span>`;
+        btn.onclick = () => {
+          selectedCodewordPreset = p.key;
+          cwPresetGrid.querySelectorAll(".codeword-preset-chip").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          if (cwNoteInput && !cwNoteInput.value.trim()) {
+            cwNoteInput.placeholder = p.defaultNote;
+          }
+        };
+        cwPresetGrid.appendChild(btn);
+      });
+    }
+    if (closenessGrid) {
+      closenessGrid.replaceChildren();
+      CLOSENESS_FX_MODES.forEach(fx => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "mood-item";
+        b.innerText = `${fx.icon} ${fx.label}`;
+        b.onclick = async () => {
+          playEmotionSound("love");
+          if (closenessPreviewOnly) {
+            playClosenessAnimation(fx.key, fx.caption);
+            return;
+          }
+          closeQuickChocolateBar();
+          playClosenessAnimation(fx.key, fx.caption);
+          onClosenessEvent?.({ fxMode: fx.key, symbolicSceneId: "", caption: fx.caption });
+          await sendEncryptedMessage({
+            carePing: { emoji: fx.icon, label: fx.label, sub: fx.caption },
+            closenessFx: fx.key
+          }, "ping");
+        };
+        closenessGrid.appendChild(b);
+      });
+    }
+  }
+
   function setActiveChocTab(tab) {
     activeChocTab = tab || "chocolate";
+    ensureQuickChocInit();
     chocTabBtns.forEach(b => {
       const isCur = b.dataset.chocTab === activeChocTab;
       b.classList.toggle("active", isCur);
@@ -3001,8 +3152,6 @@ export function createChatManager({
       renderSymbolicSceneChips(activeChocTab);
     }
   }
-
-  renderSymbolicSceneChips("chocolate");
 
   chocTabBtns.forEach(btn => {
     btn.addEventListener("click", e => {
@@ -3027,10 +3176,13 @@ export function createChatManager({
       quickRepliesBtn?.classList.remove("active");
     }
     if (emojiPicker) emojiPicker.style.display = "none";
-    quickChocBar.style.display = opening ? "flex" : "none";
-    codewordCardBtn.classList.toggle("active", opening);
     if (opening) {
       setActiveChocTab(activeChocTab);
+      quickChocBar.style.display = "flex";
+      codewordCardBtn.classList.add("active");
+      symPreviewCtrl?.resume?.();
+    } else {
+      closeQuickChocolateBar();
     }
   });
 
@@ -3096,25 +3248,6 @@ export function createChatManager({
   const cwSendBtn = document.getElementById("send-codeword-card-btn");
   const closenessGrid = document.getElementById("closeness-fx-grid");
 
-  if (cwPresetGrid) {
-    cwPresetGrid.replaceChildren();
-    CODEWORD_CARD_PRESETS.forEach(p => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "codeword-preset-chip" + (p.key === selectedCodewordPreset ? " active" : "");
-      btn.innerHTML = `<span class="cw-chip-art">${buildCodewordArtworkSvg(p.variant)}</span><span class="cw-chip-lbl">${escapeHtml(p.emoji)} ${escapeHtml(p.title.replace(" Card", ""))}</span>`;
-      btn.onclick = () => {
-        selectedCodewordPreset = p.key;
-        cwPresetGrid.querySelectorAll(".codeword-preset-chip").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        if (cwNoteInput && !cwNoteInput.value.trim()) {
-          cwNoteInput.placeholder = p.defaultNote;
-        }
-      };
-      cwPresetGrid.appendChild(btn);
-    });
-  }
-
   cwVeilBtn?.addEventListener("click", () => {
     codewordVeilEnabled = !codewordVeilEnabled;
     cwVeilBtn.classList.toggle("active", codewordVeilEnabled);
@@ -3145,31 +3278,6 @@ export function createChatManager({
     closenessPreviewBtn.setAttribute("aria-pressed", String(closenessPreviewOnly));
     closenessPreviewBtn.innerText = closenessPreviewOnly ? "👁️ Preview: On" : "👁️ Preview: Off";
   });
-
-  if (closenessGrid) {
-    closenessGrid.replaceChildren();
-    CLOSENESS_FX_MODES.forEach(fx => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "mood-item";
-      b.innerText = `${fx.icon} ${fx.label}`;
-      b.onclick = async () => {
-        playEmotionSound("love");
-        if (closenessPreviewOnly) {
-          playClosenessAnimation(fx.key, fx.caption);
-          return;
-        }
-        closeQuickChocolateBar();
-        playClosenessAnimation(fx.key, fx.caption);
-        onClosenessEvent?.({ fxMode: fx.key, symbolicSceneId: "", caption: fx.caption });
-        await sendEncryptedMessage({
-          carePing: { emoji: fx.icon, label: fx.label, sub: fx.caption },
-          closenessFx: fx.key
-        }, "ping");
-      };
-      closenessGrid.appendChild(b);
-    });
-  }
 
   function stopTransientMedia() {
     if (mediaRec && mediaRec.state === "recording") {
@@ -3222,7 +3330,11 @@ export function createChatManager({
 
   return {
     setMyUid(uid) { myUid = uid; },
-    setPartnerLastReadMs(ms) { partnerLastReadMs = ms; refreshTicksInPlace(); },
+    setPartnerLastReadMs(ms) {
+      if (!shouldUpdatePartnerReadCursor(partnerLastReadMs, ms)) return;
+      partnerLastReadMs = ms;
+      refreshTicksInPlace();
+    },
     setGameRenderer(fn) { gameRenderer = fn; },
     setGameUpdateHandler(fn) { gameUpdateHandler = fn; },
     setWalletGiftHandler(fn) { walletGiftHandler = fn; },
@@ -3252,8 +3364,7 @@ export function createChatManager({
     },
     insertTextToComposer(text) {
       messageInput.value = text;
-      messageInput.style.height = "auto";
-      messageInput.style.height = Math.min(messageInput.scrollHeight, 100) + "px";
+      syncTextareaHeight(true);
       closeMediaBar();
       closeQuickChocolateBar();
       messageInput.focus();
@@ -3275,6 +3386,7 @@ export function createChatManager({
       if (quickChocBar) {
         quickChocBar.style.display = "flex";
         codewordCardBtn?.classList.add("active");
+        symPreviewCtrl?.resume?.();
       }
     },
     getDisappearSyncData() {

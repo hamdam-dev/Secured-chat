@@ -106,15 +106,23 @@ app.get("/api/rtc-config", requireFirebaseAuth, (_req, res) => {
 registerPushRoutes(app, requireFirebaseAuth);
 
 app.get("/", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
   res.sendFile(path.join(__dirname, "index.html"));
 });
 
-app.use("/js", express.static(path.join(__dirname, "js"), { extensions: ["js"] }));
-app.use("/shared", express.static(path.join(__dirname, "shared"), { extensions: ["js"] }));
+app.use("/js", express.static(path.join(__dirname, "js"), { extensions: ["js"], maxAge: "5m" }));
+app.use("/shared", express.static(path.join(__dirname, "shared"), { extensions: ["js"], maxAge: "5m" }));
 
 app.get("/:file", (req, res, next) => {
   const file = req.params.file;
   if (PUBLIC_FILES.has(file)) {
+    if (file === "sw.js" || file === "index.html") {
+      res.setHeader("Cache-Control", "no-cache");
+    } else if (file === "dp.png" || file === "manifest.json") {
+      res.setHeader("Cache-Control", "public, max-age=86400");
+    } else {
+      res.setHeader("Cache-Control", "public, max-age=300");
+    }
     return res.sendFile(path.join(__dirname, file));
   }
   return next();

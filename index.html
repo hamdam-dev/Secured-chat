@@ -6,7 +6,8 @@
     <title>My Notes</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Dancing+Script:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Dancing+Script:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Dancing+Script:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="moods.css">
     <link rel="stylesheet" href="chat.css">
@@ -36,7 +37,7 @@
     </div>
 
     <div id="login-screen" style="display: none;">
-        <img src="dp.png" class="login-dp" alt="DP" onerror="this.style.display='none'">
+        <img src="dp.png" class="login-dp" alt="DP" loading="lazy" decoding="async" onerror="this.style.display='none'">
         <h2>Humari Chat 💖</h2>
         <input type="email" id="email" placeholder="Email daalein..." aria-label="Email address" required>
         <input type="password" id="password" placeholder="Password daalein..." aria-label="Password" required>
@@ -53,7 +54,7 @@
             <header id="main-header">
                 <div class="header-left" id="normal-hdr-left">
                     <button class="dp-wrap" id="dp-tap-btn" type="button" aria-label="View profile photo" title="DP Dekhein">
-                        <img id="header-dp" src="dp.png" alt="DP" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3Ctext x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-size=%2228%22%3E%F0%9F%92%96%3C/text%3E%3C/svg%3E'">
+                        <img id="header-dp" src="dp.png" alt="DP" loading="lazy" decoding="async" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3Ctext x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-size=%2228%22%3E%F0%9F%92%96%3C/text%3E%3C/svg%3E'">
                         <span id="dp-online-dot"></span>
                     </button>
                     <div class="header-title-col">
@@ -1260,7 +1261,7 @@
             <h2 style="font-family:'Dancing Script',cursive; font-size:36px; margin-top:8px;">Janan 💖</h2>
         </div>
         <div class="call-avatar-ring">
-            <img src="dp.png" class="call-avatar-img" alt="DP" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3C/svg%3E'">
+            <img src="dp.png" class="call-avatar-img" alt="DP" loading="lazy" decoding="async" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3C/svg%3E'">
         </div>
         <div class="call-controls">
             <button class="call-ctrl-btn end" id="reject-call-btn" type="button" aria-label="Reject call">📵</button>
@@ -1281,7 +1282,7 @@
         <div class="call-stage" id="call-stage">
             <div class="call-avatar-stack" id="audio-call-avatar">
                 <div class="call-avatar-ring">
-                    <img src="dp.png" class="call-avatar-img" alt="DP" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3C/svg%3E'">
+                    <img src="dp.png" class="call-avatar-img" alt="DP" loading="lazy" decoding="async" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2232%22 fill=%22%23d81b60%22/%3E%3C/svg%3E'">
                 </div>
                 <p id="call-avatar-note" class="call-avatar-note" style="display:none;">📞 Encrypted Audio</p>
             </div>

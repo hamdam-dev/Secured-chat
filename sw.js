@@ -1,4 +1,4 @@
-const CACHE_NAME = "my-notes-shell-v3";
+const CACHE_NAME = "my-notes-shell-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -6,7 +6,6 @@ const SHELL_ASSETS = [
   "./chat.css",
   "./moods.css",
   "./manifest.json",
-  "./dp.png",
   "./js/app.js",
   "./js/crypto.js",
   "./js/notes.js",
@@ -60,28 +59,58 @@ self.addEventListener("fetch", event => {
   if (
     url.pathname.startsWith("/api/") ||
     url.pathname === "/firebase-config.js" ||
-    url.pathname === "/firebase-web-config.json"
+    url.pathname === "/firebase-web-config.json" ||
+    url.pathname === "/sw.js"
   ) {
     return;
   }
 
+  // Navigations / index.html: fast network race with 1.2s cache fallback so UI never stalls
+  if (req.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = (await cache.match(req)) || (await cache.match("./index.html"));
+        const netPromise = fetch(req)
+          .then(res => {
+            if (res && res.ok && res.type === "basic") {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => null);
+        if (cached) {
+          const race = await Promise.race([
+            netPromise,
+            new Promise(resolve => setTimeout(() => resolve(null), 1200))
+          ]);
+          return race || cached;
+        }
+        return (await netPromise) || Response.error();
+      })()
+    );
+    return;
+  }
+
+  // Static JS/CSS/media shell assets: instant Stale-While-Revalidate
   event.respondWith(
-    fetch(req)
-      .then(res => {
-        if (res && res.ok && res.type === "basic") {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, clone)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(async () => {
-        const cached = await caches.match(req);
-        if (cached) return cached;
-        if (req.mode === "navigate") {
-          return caches.match("./index.html");
-        }
-        return Response.error();
-      })
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(req);
+      const netPromise = fetch(req)
+        .then(res => {
+          if (res && res.ok && res.type === "basic") {
+            cache.put(req, res.clone()).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => null);
+      if (cached) {
+        event.waitUntil(netPromise);
+        return cached;
+      }
+      return (await netPromise) || Response.error();
+    })()
   );
 });
 

@@ -469,4 +469,22 @@ export function mergeBufferedMessageReactions({
   };
 }
 
+export function computeNextTextareaHeight({
+  scrollHeight = 0,
+  currentHeight = 0,
+  maxHeight = 100,
+  hasText = false
+} = {}) {
+  if (!hasText) return { changed: currentHeight !== 0, heightPx: 0 };
+  const clamped = Math.max(0, Math.min(Math.round(Number(scrollHeight) || 0), maxHeight));
+  return {
+    changed: clamped !== Math.round(Number(currentHeight) || 0),
+    heightPx: clamped
+  };
+}
 
+export function shouldUpdatePartnerReadCursor(prevMs = 0, nextMs = 0) {
+  const prev = Number(prevMs) || 0;
+  const next = Number(nextMs) || 0;
+  return next > 0 && next !== prev;
+}

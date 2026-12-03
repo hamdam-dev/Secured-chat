@@ -247,9 +247,31 @@ export async function encryptPayload(obj) {
   return "E2EE:" + btoa(bin);
 }
 
+const MAX_DECRYPT_CACHE = 300;
+const decryptCache = new Map();
+
+function cloneDecrypted(obj) {
+  if (!obj || typeof obj !== "object") return obj;
+  try {
+    if (typeof structuredClone === "function") return structuredClone(obj);
+  } catch {}
+  try {
+    return JSON.parse(JSON.stringify(obj));
+  } catch {
+    return { ...obj };
+  }
+}
+
 export async function decryptPayload(raw) {
   if (!raw || typeof raw !== "string") return { text: "" };
   if (!raw.startsWith("E2EE:")) return { text: raw };
+  const hit = decryptCache.get(raw);
+  if (hit !== undefined) {
+    // Refresh LRU order
+    decryptCache.delete(raw);
+    decryptCache.set(raw, hit);
+    return cloneDecrypted(hit);
+  }
   try {
     const bin = atob(raw.slice(5));
     const bytes = new Uint8Array(bin.length);
@@ -258,7 +280,13 @@ export async function decryptPayload(raw) {
     const cipher = bytes.slice(12);
     const key = await getAesKey();
     const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
-    return JSON.parse(new TextDecoder().decode(plainBuf));
+    const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+    if (decryptCache.size >= MAX_DECRYPT_CACHE) {
+      const oldestKey = decryptCache.keys().next().value;
+      if (oldestKey !== undefined) decryptCache.delete(oldestKey);
+    }
+    decryptCache.set(raw, parsed);
+    return cloneDecrypted(parsed);
   } catch {
     return { text: "🔒 Encrypted message" };
   }

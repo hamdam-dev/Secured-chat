@@ -256,9 +256,9 @@ body {
 }
 
 header#main-header {
-    background: var(--theme-hdr, rgba(25, 16, 28, 0.88));
-    backdrop-filter: blur(18px) saturate(150%);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    background: var(--theme-hdr, rgba(25, 16, 28, 0.92));
+    backdrop-filter: blur(10px) saturate(135%);
+    -webkit-backdrop-filter: blur(10px) saturate(135%);
     padding: 8px 14px;
     display: flex;
     justify-content: space-between;
@@ -308,6 +308,7 @@ header#main-header h3 {
     pointer-events: none;
     z-index: 1;
     overflow: hidden;
+    contain: strict;
 }
 
 .bg-text {
@@ -340,6 +341,7 @@ header#main-header h3 {
     gap: 14px;
     z-index: 5;
     position: relative;
+    contain: layout style;
 }
 
 .msg-bubble {

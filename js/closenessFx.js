@@ -1023,32 +1023,92 @@ export function mountInteractiveSymbolicScene(hostEl, {
     });
   };
 
+  let lastCssP = "";
+  let lastCssApproach = "";
+  let lastCssImmerse = "";
+  let lastCssPeak = "";
+  let lastCssSwirl = "";
+  let lastPctStr = "";
+  let lastStatusStr = "";
+  let lastPercentNum = -1;
+  let lastPeakBool = null;
+  let lastHoldingBool = null;
+  let lastPartnerLiveBool = null;
+  let isManuallyPaused = false;
+  let isIntersecting = true;
+
+  const isHostRenderable = () => {
+    if (!hostEl.isConnected || isManuallyPaused) return false;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+    if (hostEl.offsetParent === null && getComputedStyle(hostEl).position !== "fixed") return false;
+    return isIntersecting;
+  };
+
   const applyMetrics = () => {
     const p = springState.value;
     const m = computeSymbolicMotionMetrics(p);
-    const swirlPx = (Math.sin(m.p * Math.PI * 3.5) * m.immersion * 7.5).toFixed(2);
+    const pStr = m.p.toFixed(3);
+    const appStr = m.approach.toFixed(3);
+    const immStr = m.immersion.toFixed(3);
+    const pkStr = m.peakIntensity.toFixed(3);
+    const swirlPx = `${(Math.sin(m.p * Math.PI * 3.5) * m.immersion * 7.5).toFixed(1)}px`;
     const partnerLive = Date.now() < partnerLiveUntil;
-    stageWrap.style.setProperty("--sym-p", m.p.toFixed(4));
-    stageWrap.style.setProperty("--sym-approach", m.approach.toFixed(4));
-    stageWrap.style.setProperty("--sym-immerse", m.immersion.toFixed(4));
-    stageWrap.style.setProperty("--sym-peak", m.peakIntensity.toFixed(4));
-    stageWrap.style.setProperty("--sym-swirl", `${swirlPx}px`);
-    stageWrap.classList.toggle("is-peak", m.isPeak);
-    stageWrap.classList.toggle("is-holding", isHolding);
-    stageWrap.classList.toggle("is-partner-live", partnerLive);
-    peakBadge.classList.toggle("visible", m.isPeak);
-    partnerPill?.classList.toggle("visible", partnerLive);
 
-    if (slider) {
+    if (pStr !== lastCssP) {
+      lastCssP = pStr;
+      stageWrap.style.setProperty("--sym-p", pStr);
+    }
+    if (appStr !== lastCssApproach) {
+      lastCssApproach = appStr;
+      stageWrap.style.setProperty("--sym-approach", appStr);
+    }
+    if (immStr !== lastCssImmerse) {
+      lastCssImmerse = immStr;
+      stageWrap.style.setProperty("--sym-immerse", immStr);
+    }
+    if (pkStr !== lastCssPeak) {
+      lastCssPeak = pkStr;
+      stageWrap.style.setProperty("--sym-peak", pkStr);
+    }
+    if (swirlPx !== lastCssSwirl) {
+      lastCssSwirl = swirlPx;
+      stageWrap.style.setProperty("--sym-swirl", swirlPx);
+    }
+
+    if (lastPeakBool !== m.isPeak) {
+      lastPeakBool = m.isPeak;
+      stageWrap.classList.toggle("is-peak", m.isPeak);
+      peakBadge?.classList.toggle("visible", m.isPeak);
+    }
+    if (lastHoldingBool !== isHolding) {
+      lastHoldingBool = isHolding;
+      stageWrap.classList.toggle("is-holding", isHolding);
+    }
+    if (lastPartnerLiveBool !== partnerLive) {
+      lastPartnerLiveBool = partnerLive;
+      stageWrap.classList.toggle("is-partner-live", partnerLive);
+      partnerPill?.classList.toggle("visible", partnerLive);
+    }
+
+    if (slider && lastPercentNum !== m.percent) {
+      lastPercentNum = m.percent;
       slider.value = String(m.percent);
     }
-    if (pctLabel) pctLabel.innerText = `${m.percent}%`;
+    const pctText = `${m.percent}%`;
+    if (pctLabel && pctText !== lastPctStr) {
+      lastPctStr = pctText;
+      pctLabel.innerText = pctText;
+    }
     if (statusLabel) {
-      if (partnerLive) statusLabel.innerText = "💛 Partner Touching Live!";
-      else if (m.isPeak) statusLabel.innerText = `✨ ${activeScene.peakLabel}`;
-      else if (isHolding) statusLabel.innerText = "🔥 Feeling Deeper...";
-      else if (isAutoPlaying) statusLabel.innerText = "🍯 Gentle Auto Loop";
-      else statusLabel.innerText = "💛 Slide or Hold";
+      let nextStatus = "💛 Slide or Hold";
+      if (partnerLive) nextStatus = "💛 Partner Touching Live!";
+      else if (m.isPeak) nextStatus = `✨ ${activeScene.peakLabel}`;
+      else if (isHolding) nextStatus = "🔥 Feeling Deeper...";
+      else if (isAutoPlaying) nextStatus = "🍯 Gentle Auto Loop";
+      if (nextStatus !== lastStatusStr) {
+        lastStatusStr = nextStatus;
+        statusLabel.innerText = nextStatus;
+      }
     }
 
     if (m.isPeak && !peakBursted) {
@@ -1090,12 +1150,17 @@ export function mountInteractiveSymbolicScene(hostEl, {
   };
 
   const startLoop = () => {
-    if (rafId) return;
+    if (rafId || !isHostRenderable()) return;
     lastTs = performance.now();
     const tick = now => {
       if (!hostEl.isConnected) {
         rafId = 0;
+        destroyObservers();
         unregister();
+        return;
+      }
+      if (!isHostRenderable()) {
+        rafId = 0;
         return;
       }
       const dt = Math.min(50, Math.max(8, now - lastTs));
@@ -1131,7 +1196,7 @@ export function mountInteractiveSymbolicScene(hostEl, {
         Math.abs(springState.velocity) > 0.004 ||
         (!isAutoPlaying && !partnerActive && targetProgress > 0.16 && targetProgress < 0.96 && document.activeElement !== slider && Date.now() > localInteractUntil);
 
-      if (needsMoreFrames) {
+      if (needsMoreFrames && isHostRenderable()) {
         rafId = requestAnimationFrame(tick);
       } else {
         rafId = 0;
@@ -1142,6 +1207,39 @@ export function mountInteractiveSymbolicScene(hostEl, {
       }
     };
     rafId = requestAnimationFrame(tick);
+  };
+
+  let io = null;
+  if (typeof IntersectionObserver !== "undefined") {
+    io = new IntersectionObserver(entries => {
+      const entry = entries[0];
+      isIntersecting = Boolean(entry?.isIntersecting);
+      if (isIntersecting && (isAutoPlaying || isHolding || Date.now() < partnerLiveUntil)) {
+        startLoop();
+      } else if (!isIntersecting && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }, { threshold: 0.05 });
+    io.observe(hostEl);
+  }
+
+  const onVisChange = () => {
+    if (document.visibilityState === "hidden") {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    } else if (isAutoPlaying || isHolding || Date.now() < partnerLiveUntil) {
+      startLoop();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisChange);
+
+  const destroyObservers = () => {
+    io?.disconnect?.();
+    io = null;
+    document.removeEventListener("visibilitychange", onVisChange);
   };
 
   const stopBubbleEvents = ev => ev.stopPropagation();
@@ -1231,6 +1329,19 @@ export function mountInteractiveSymbolicScene(hostEl, {
     getSyncId: () => resolvedSyncId,
     getSceneId: () => activeScene.id,
     getProgress: () => springState.value,
+    pause() {
+      isManuallyPaused = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+    resume() {
+      isManuallyPaused = false;
+      if ((isAutoPlaying && !reduced) || isHolding || Date.now() < partnerLiveUntil) {
+        startLoop();
+      }
+    },
     setScene(nextSceneId) {
       const nextScene = SYMBOLIC_INTERACTIVE_SCENES.find(s => s.id === nextSceneId);
       if (!nextScene) return;
@@ -1261,6 +1372,7 @@ export function mountInteractiveSymbolicScene(hostEl, {
     destroy() {
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
+      destroyObservers();
       unregister();
     },
     isPreview

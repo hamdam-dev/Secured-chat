@@ -21,7 +21,9 @@ import {
   findOpenPartnerScoreDuel,
   pickMediaUploadBudget,
   mergeCustomDeckSync,
-  mergeBufferedMessageReactions
+  mergeBufferedMessageReactions,
+  computeNextTextareaHeight,
+  shouldUpdatePartnerReadCursor
 } from "../shared/chatLogic.js";
 import { getQuickReactions } from "../shared/emojiCatalog.js";
 
@@ -283,4 +285,28 @@ test("mergeBufferedMessageReactions retains buffered reactions across snapshot u
   assert.deepEqual(preserved.reactions, { u2: "🥰" });
 });
 
+test("computeNextTextareaHeight skips redundant style updates when height is unchanged and resets when empty", () => {
+  assert.deepEqual(
+    computeNextTextareaHeight({ scrollHeight: 40, currentHeight: 40, maxHeight: 100, hasText: true }),
+    { changed: false, heightPx: 40 }
+  );
+  assert.deepEqual(
+    computeNextTextareaHeight({ scrollHeight: 135, currentHeight: 40, maxHeight: 100, hasText: true }),
+    { changed: true, heightPx: 100 }
+  );
+  assert.deepEqual(
+    computeNextTextareaHeight({ scrollHeight: 40, currentHeight: 62, maxHeight: 100, hasText: false }),
+    { changed: true, heightPx: 0 }
+  );
+  assert.deepEqual(
+    computeNextTextareaHeight({ scrollHeight: 0, currentHeight: 0, maxHeight: 100, hasText: false }),
+    { changed: false, heightPx: 0 }
+  );
+});
 
+test("shouldUpdatePartnerReadCursor avoids redundant DOM tick re-renders when timestamp is unchanged", () => {
+  assert.equal(shouldUpdatePartnerReadCursor(0, 1700000000000), true);
+  assert.equal(shouldUpdatePartnerReadCursor(1700000000000, 1700000000000), false);
+  assert.equal(shouldUpdatePartnerReadCursor(1700000000000, 1700000005000), true);
+  assert.equal(shouldUpdatePartnerReadCursor(1700000000000, 0), false);
+});

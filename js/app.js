@@ -268,30 +268,39 @@ const call = createCallManager({
 });
 
 const moodStatusLine = document.getElementById("mood-status-line");
+let lastMoodLineSig = "__init__";
+let lastNightMoodKey = "__init__";
+
 function renderMoodStatusLine() {
   const parts = [];
   const myCombined = [myMoodText, myActivityText, myDesireText].filter(Boolean).join(" • ");
   const partnerCombined = [partnerMoodText, partnerActivityText, partnerDesireText].filter(Boolean).join(" • ");
   if (myCombined) parts.push("Main: " + myCombined);
   if (partnerCombined) parts.push("Love: " + partnerCombined);
-  if (parts.length) {
-    moodStatusLine.innerText = parts.join("  |  ");
-    moodStatusLine.style.display = "block";
-  } else {
-    moodStatusLine.style.display = "none";
+  const nextText = parts.join("  |  ");
+  if (nextText !== lastMoodLineSig) {
+    lastMoodLineSig = nextText;
+    if (nextText) {
+      moodStatusLine.innerText = nextText;
+      moodStatusLine.style.display = "block";
+    } else {
+      moodStatusLine.style.display = "none";
+    }
   }
   applyNightMoodGlow();
 }
 
 function applyNightMoodGlow() {
-  const activeKey = resolveNightMoodKey(myDesireText, partnerDesireText);
+  const activeKey = resolveNightMoodKey(myDesireText, partnerDesireText) || "";
+  if (activeKey === lastNightMoodKey) return;
+  lastNightMoodKey = activeKey;
   [...document.body.classList].forEach(c => {
     if (c.startsWith("night-mood-")) document.body.classList.remove(c);
   });
   if (activeKey) document.body.classList.add(`night-mood-${activeKey}`);
   const inputArea = document.getElementById("input-area");
   if (inputArea) {
-    inputArea.dataset.nightMood = activeKey || "";
+    inputArea.dataset.nightMood = activeKey;
   }
 }
 
@@ -497,6 +506,7 @@ setNightAmbienceListener(mode => {
 });
 
 function openChatScreen() {
+  buildLoveBackground();
   notes.notesScreen.style.display = "none";
   notes.loginScreen.style.display = "none";
   notes.chatScreen.style.display = "flex";
@@ -570,12 +580,15 @@ window.handleAndroidBack = function () {
   return false;
 };
 
-// Rough WhatsApp-style scattered multilingual romantic calligraphy & abundant hug/kiss emojis
+// Rough WhatsApp-style scattered multilingual romantic calligraphy & abundant hug/kiss emojis (lazy-built when chat opens)
+let loveBgBuilt = false;
 function buildLoveBackground() {
+  if (loveBgBuilt) return;
   const bg = document.getElementById("love-background");
   if (!bg) return;
+  loveBgBuilt = true;
   const { phrases, emojis } = buildRoughWallpaperLayout();
-  bg.innerHTML = "";
+  const frag = document.createDocumentFragment();
 
   phrases.forEach(item => {
     const sp = document.createElement("span");
@@ -585,7 +598,7 @@ function buildLoveBackground() {
     sp.style.left = item.left + "%";
     sp.style.transform = `rotate(${item.rot}deg)`;
     sp.style.setProperty("--bg-opacity-mult", String(item.opacityMult || 1));
-    bg.appendChild(sp);
+    frag.appendChild(sp);
   });
 
   emojis.forEach(item => {
@@ -597,10 +610,10 @@ function buildLoveBackground() {
     sp.style.fontSize = item.size + "px";
     sp.style.transform = `rotate(${item.rot}deg)`;
     sp.style.setProperty("--bg-opacity-mult", String(item.opacityMult || 1));
-    bg.appendChild(sp);
+    frag.appendChild(sp);
   });
+  bg.replaceChildren(frag);
 }
-buildLoveBackground();
 
 // Login
 const loginBtn = document.getElementById("login-btn");
@@ -1272,6 +1285,31 @@ const partnerStatusEl = document.getElementById("partner-status");
 const dpOnlineDot = document.getElementById("dp-online-dot");
 const typingIndicator = document.getElementById("typing-indicator");
 let lastPartnerActiveLabel = "Offline";
+let lastPartnerTargetsSig = "";
+let lastPeriodCareSig = "";
+let lastTypingShown = null;
+let lastPartnerStatusText = "";
+let lastPartnerStatusColor = "";
+let lastPartnerOnlineBool = null;
+
+function applyPartnerStatusUi({ showTyping, statusText, statusColor, onlineDot }) {
+  if (lastTypingShown !== showTyping) {
+    lastTypingShown = showTyping;
+    typingIndicator.style.display = showTyping ? "flex" : "none";
+  }
+  if (lastPartnerStatusText !== statusText) {
+    lastPartnerStatusText = statusText;
+    partnerStatusEl.innerText = statusText;
+  }
+  if (lastPartnerStatusColor !== statusColor) {
+    lastPartnerStatusColor = statusColor;
+    partnerStatusEl.style.color = statusColor;
+  }
+  if (lastPartnerOnlineBool !== onlineDot) {
+    lastPartnerOnlineBool = onlineDot;
+    dpOnlineDot.classList.toggle("online", onlineDot);
+  }
+}
 
 if (app) {
   onAuthStateChanged(auth, user => {
@@ -1454,18 +1492,26 @@ if (app) {
           }
 
           if (data.fcmToken || data.webPushSub) {
-            notifications.setPartnerTargets({
-              fcmToken: data.fcmToken,
-              webPushSub: data.webPushSub
-            });
+            const targetSig = `${data.fcmToken || ""}|${data.webPushSub ? JSON.stringify(data.webPushSub) : ""}`;
+            if (targetSig !== lastPartnerTargetsSig) {
+              lastPartnerTargetsSig = targetSig;
+              notifications.setPartnerTargets({
+                fcmToken: data.fcmToken,
+                webPushSub: data.webPushSub
+              });
+            }
           }
           if (data.lastReadAt) chat.setPartnerLastReadMs(data.lastReadAt.toMillis());
           partnerMoodText = data.mood || "";
           partnerActivityText = data.activity || "";
           partnerDesireText = data.desire || "";
           if (data.periodCare && typeof data.periodCare === "object") {
-            partnerPeriodCfg = data.periodCare;
-            renderPeriodPhaseCards();
+            const nextPeriodSig = JSON.stringify(data.periodCare);
+            if (nextPeriodSig !== lastPeriodCareSig) {
+              lastPeriodCareSig = nextPeriodSig;
+              partnerPeriodCfg = data.periodCare;
+              renderPeriodPhaseCards();
+            }
           }
           renderMoodStatusLine();
 
@@ -1569,21 +1615,29 @@ if (app) {
           }
 
           if (data.typing && isReallyOnline) {
-            typingIndicator.style.display = "flex";
-            partnerStatusEl.innerText = "Typing...";
-            partnerStatusEl.style.color = "#22c55e";
-            dpOnlineDot.classList.add("online");
+            applyPartnerStatusUi({
+              showTyping: true,
+              statusText: "Typing...",
+              statusColor: "#22c55e",
+              onlineDot: true
+            });
             clearTimeout(partnerTypingTimeout);
             partnerTypingTimeout = setTimeout(() => {
-              typingIndicator.style.display = "none";
-              partnerStatusEl.innerText = lastPartnerActiveLabel;
-              partnerStatusEl.style.color = lastPartnerActiveLabel === "Online" ? "#22c55e" : "#888";
+              applyPartnerStatusUi({
+                showTyping: false,
+                statusText: lastPartnerActiveLabel,
+                statusColor: lastPartnerActiveLabel === "Online" ? "#22c55e" : "#888",
+                onlineDot: isPartnerOnline
+              });
             }, 3000);
           } else {
-            typingIndicator.style.display = "none";
-            partnerStatusEl.innerText = lastPartnerActiveLabel;
-            partnerStatusEl.style.color = isReallyOnline ? "#22c55e" : "#888";
-            dpOnlineDot.classList.toggle("online", isReallyOnline);
+            clearTimeout(partnerTypingTimeout);
+            applyPartnerStatusUi({
+              showTyping: false,
+              statusText: lastPartnerActiveLabel,
+              statusColor: isReallyOnline ? "#22c55e" : "#888",
+              onlineDot: isReallyOnline
+            });
           }
 
           await call.handleSignalingData(data, signalState);
@@ -1605,7 +1659,14 @@ if (app) {
         unsubStatus = null;
       }
       chat.resetOnSignOut();
-      typingIndicator.style.display = "none";
+      lastPartnerTargetsSig = "";
+      lastPeriodCareSig = "";
+      applyPartnerStatusUi({
+        showTyping: false,
+        statusText: "Offline",
+        statusColor: "#888",
+        onlineDot: false
+      });
       partnerMoodText = "";
       partnerActivityText = "";
       partnerDesireText = "";
